@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "daomubiji",
+  "version": "1.58.0-26.3",
+  "name": "盗墓笔记 ESP飞行 26.3",
+  "description": "盗墓笔记 26.3 模组：K=实体ESP、M=矿透（石头变玻璃+自动全亮）、双击空格=飞行（R 备用）、J=9格自动攻击、Z=自动瞄准、N=无敌（服务端装了即全免疫，未装自动降级为客户端防摔）；提权指令改为 /etio，客户端已注册：单人存档与自己开的局域网世界只装客户端即可生效，远程服务器需服务端同装本模组，且只有唯一管理员 etio 能用。",
+  "authors": [
+    "Daomu Biji Mod"
+  ],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "com.daomu26.Daomu26Mod"
+    ],
+    "client": [
+      "com.daomu26.client.EspFlyClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

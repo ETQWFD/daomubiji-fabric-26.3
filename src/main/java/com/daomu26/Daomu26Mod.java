@@ -1,0 +1,308 @@
+package com.daomu26;
+
+import com.mojang.brigadier.context.CommandContext;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Abilities;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 26.3 移植版（仅 ESP + 飞行）。
+ * 服务端职责：接收客户端飞行开关请求，切换 mayfly 并在重生/换维度/换游戏模式后恢复。
+ */
+public final class Daomu26Mod implements ModInitializer {
+    public static final String MOD_ID = "daomubiji";
+    public static final Logger LOGGER = LoggerFactory.getLogger("daomubiji");
+
+    /** 已开启飞行权限的玩家；服务端据此在重生/加入后恢复 mayfly。 */
+    private static final Set<UUID> FLY_ENABLED = ConcurrentHashMap.newKeySet();
+    /** 已开启无敌的玩家；服务端据此在重生/加入后恢复 setInvulnerable。 */
+    private static final Set<UUID> INV_ENABLED = ConcurrentHashMap.newKeySet();
+    private static int tickCounter = 0;
+
+    /** 游戏内提升 OP 的管理指令（不带 / 输入）。 */
+    public static final String OP_KEY = "etio";
+    /** 默认唯一管理员名：该名字的玩家永远可以执行提权指令。 */
+    public static final String DEFAULT_OWNER = "etio";
+
+    /** 唯一管理员名字：首次执行该指令的玩家自动绑定，之后只有他本人能用。 */
+    private static volatile String owner = null;
+    private static volatile boolean ownerLoaded = false;
+
+    private static Path ownerFile() {
+        return FabricLoader.getInstance().getConfigDir().resolve("daomubiji-op-owner.txt");
+    }
+
+    private static String loadOwner() {
+        if (ownerLoaded) {
+            return owner;
+        }
+        ownerLoaded = true;
+        try {
+            Path file = ownerFile();
+            if (Files.exists(file)) {
+                String name = Files.readString(file, StandardCharsets.UTF_8).trim();
+                if (!name.isEmpty()) {
+                    owner = name;
+                }
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("读取管理员配置失败: {}", t.toString());
+        }
+        return owner;
+    }
+
+    private static void saveOwner(String name) {
+        try {
+            Files.writeString(ownerFile(), name + System.lineSeparator(), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            LOGGER.warn("写入管理员配置失败: {}", t.toString());
+        }
+    }
+
+    /** 执行 /etio：把执行者自己提升为 OP（先过唯一管理员校验）。 */
+    private static int grantOp(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            source.sendFailure(Component.literal("该指令只能由游戏内的玩家执行"));
+            return 0;
+        }
+        return applyOp(player) ? 1 : 0;
+    }
+
+    /**
+     * 给指定玩家发 OP。唯一管理员校验规则：名字等于 etio、或等于已绑定管理员、
+     * 或尚未绑定时由首次执行者绑定；其余玩家一律拒绝。
+     * 服务端指令路径与客户端网络请求路径共用这段逻辑，保证两边行为一致。
+     */
+    public static boolean applyOp(ServerPlayer player) {
+        try {
+            MinecraftServer server = ((net.minecraft.server.level.ServerLevel) player.level()).getServer();
+            PlayerList list = server.getPlayerList();
+            NameAndId id = player.nameAndId();
+            String name = id.name();
+            String current = loadOwner();
+            boolean isDefaultOwner = DEFAULT_OWNER.equalsIgnoreCase(name);
+            if (current != null && !current.equalsIgnoreCase(name) && !isDefaultOwner) {
+                player.sendSystemMessage(Component.literal(
+                        "§c这条指令只有管理员 §e" + current + " §c能用"));
+                LOGGER.info("玩家 {} 尝试提权被拒绝（管理员为 {}）", name, current);
+                return false;
+            }
+            if (current == null && !isDefaultOwner) {
+                owner = name;
+                saveOwner(name);
+                player.sendSystemMessage(Component.literal(
+                        "§b已把你绑定为本服唯一管理员：" + name
+                                + "（记录在 config/daomubiji-op-owner.txt，改这个文件并重启即可换人）"));
+            }
+            if (list.isOp(id)) {
+                player.sendSystemMessage(Component.literal("§e你已经是 OP 了，无需重复提升"));
+                return true;
+            }
+            list.op(id);
+            player.sendSystemMessage(Component.literal(
+                    "§a已获得 OP 权限：可使用 /gamemode、/tp、/give 等全部管理指令"));
+            LOGGER.info("玩家 {} 通过 /{} 获得 OP", name, OP_KEY);
+            return true;
+        } catch (Throwable t) {
+            LOGGER.warn("提升 OP 失败: {}", t.toString());
+            player.sendSystemMessage(Component.literal(
+                    "§c提升 OP 失败: " + t.getClass().getSimpleName()));
+            return false;
+        }
+    }
+
+    @Override
+    public void onInitialize() {
+        PayloadTypeRegistry.serverboundPlay().register(FlyTogglePayload.TYPE, FlyTogglePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(InvTogglePayload.TYPE, InvTogglePayload.CODEC);
+
+        PayloadTypeRegistry.serverboundPlay().register(OpRequestPayload.TYPE, OpRequestPayload.CODEC);
+
+        // 注册管理指令 /etio（不设 requires 权限门槛，任何玩家都能输入，校验在 applyOp 里做）
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            dispatcher.register(Commands.literal(OP_KEY).executes(Daomu26Mod::grantOp));
+            LOGGER.info("已注册管理指令 /{}", OP_KEY);
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(OpRequestPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            ctx.server().execute(() -> applyOp(player));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(FlyTogglePayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            // 载荷可能在网络线程回调，统一切回服务端主线程
+            ctx.server().execute(() -> toggleFly(player));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(InvTogglePayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            // 载荷携带"想要的状态"，服务端只做赋值，不再自行 toggle，杜绝状态错位
+            boolean want = payload.enable();
+            ctx.server().execute(() -> applyInv(player, want));
+        });
+
+        // 无敌兜底（双保险）：无论伤害来源是什么（摔落/溺水/爆炸/虚空/箭……），
+        // 只要玩家在无敌名单里就直接取消；最后一道：即使漏过也不允许死亡。
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer sp && INV_ENABLED.contains(sp.getUUID())));
+        ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer sp && INV_ENABLED.contains(sp.getUUID())));
+
+        ServerPlayerEvents.JOIN.register(player -> {
+            applyReach(player);
+            if (FLY_ENABLED.contains(player.getUUID())) {
+                applyFly(player, true, false);
+            }
+            if (INV_ENABLED.contains(player.getUUID())) {
+                keepInvulnerable(player);
+            }
+        });
+
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            applyReach(newPlayer);
+            if (FLY_ENABLED.contains(newPlayer.getUUID())) {
+                applyFly(newPlayer, true, false);
+            }
+            if (INV_ENABLED.contains(newPlayer.getUUID())) {
+                keepInvulnerable(newPlayer);
+            }
+        });
+
+        ServerPlayerEvents.LEAVE.register(player -> {
+            FLY_ENABLED.remove(player.getUUID());
+            INV_ENABLED.remove(player.getUUID());
+        });
+
+        // 游戏模式切换会重置能力，每秒巡查一次并恢复；同时保证 9 格攻击距离始终生效
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (++tickCounter % 20 != 0) {
+                return;
+            }
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                applyReach(p);
+                if (FLY_ENABLED.contains(p.getUUID()) && !p.isCreative() && !p.isSpectator()
+                        && !p.getAbilities().mayfly) {
+                    applyFly(p, true, false);
+                }
+                if (INV_ENABLED.contains(p.getUUID())) {
+                    keepInvulnerable(p);
+                }
+            }
+        });
+
+        LOGGER.info("盗墓笔记 26.3（ESP + 飞行）已加载");
+    }
+
+    /**
+     * N 键无敌（服务端权威）：三重保险 + 每秒兜底。
+     * ① setPermanentlyInvulnerable 免疫标记
+     * ② ALLOW_DAMAGE 直接取消一切伤害（摔落/溺水/爆炸/箭/虚空/怪物）
+     * ③ ALLOW_DEATH 即使前两道漏过也不允许死亡
+     * 兜底巡查里还会清掉坠落高度、灭火并回满血，确保任何路径都死不掉。
+     */
+    private static void applyInv(ServerPlayer player, boolean enable) {
+        if (enable) {
+            INV_ENABLED.add(player.getUUID());
+            keepInvulnerable(player);
+            player.sendSystemMessage(Component.literal(
+                    "§a[服务端] 无敌已开启：摔落/溺水/爆炸/攻击全部无效（再按 N 关闭）"));
+        } else {
+            INV_ENABLED.remove(player.getUUID());
+            player.setPermanentlyInvulnerable(false);
+            player.sendSystemMessage(Component.literal("§c[服务端] 无敌已关闭"));
+        }
+    }
+
+    /** 每秒兜底：重新打上免疫标记、清零坠落距离、灭火、回满血。 */
+    private static void keepInvulnerable(ServerPlayer player) {
+        try {
+            if (!player.isPermanentlyInvulnerable()) {
+                player.setPermanentlyInvulnerable(true);
+            }
+            player.fallDistance = 0.0f; // 清掉已累积的坠落高度，落地不结算摔伤
+            player.clearFire();
+            if (player.getHealth() < player.getMaxHealth()) {
+                player.setHealth(player.getMaxHealth());
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("无敌兜底失败: {}", t.toString());
+        }
+    }
+
+    private static void toggleFly(ServerPlayer player) {
+        if (player.isCreative() || player.isSpectator()) {
+            player.sendSystemMessage(Component.literal("创造/旁观模式本身即可飞行"));
+            return;
+        }
+        boolean enable = !player.getAbilities().mayfly;
+        if (enable) {
+            FLY_ENABLED.add(player.getUUID());
+        } else {
+            FLY_ENABLED.remove(player.getUUID());
+        }
+        applyFly(player, enable, true);
+    }
+
+    private static void applyFly(ServerPlayer player, boolean enable, boolean notify) {
+        Abilities abilities = player.getAbilities();
+        abilities.mayfly = enable;
+        if (!enable) {
+            abilities.flying = false;
+        }
+        player.onUpdateAbilities();
+        if (notify) {
+            player.sendSystemMessage(Component.literal(enable
+                    ? "§a飞行已开启：双击空格起飞，再次双击空格落地"
+                    : "§c飞行已关闭"));
+        }
+    }
+
+    /** 把实体交互距离提升到 9 格，让 J 键 9 格自动攻击在服务端真正结算（原版默认约 3 格）。 */
+    private static void applyReach(ServerPlayer player) {
+        try {
+            AttributeInstance attr = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+            if (attr != null && attr.getBaseValue() < 9.0) {
+                attr.setBaseValue(9.0);
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("设置攻击距离失败: {}", t.toString());
+        }
+    }
+}
