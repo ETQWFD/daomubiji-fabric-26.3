@@ -84,6 +84,29 @@ public final class Daomu26Mod implements ModInitializer {
         }
     }
 
+    /**
+     * 指令可见性/可用性前置校验（Brigadier requires）：
+     * 不是管理员的玩家连这条指令都看不到、输入即报"未知指令"，把"无法使用"提前到派发之前。
+     * 允许条件：名字为默认管理员 etio、或名字等于已绑定管理员、或尚未绑定（由首次执行者绑定）；
+     * 控制台（无玩家对象）放行，进入处理器后会给出"只能由游戏内玩家执行"的提示。
+     */
+    private static boolean canSeeOpCommand(CommandSourceStack source) {
+        try {
+            ServerPlayer player = source.getPlayer();
+            if (player == null) {
+                return true;
+            }
+            String name = player.nameAndId().name();
+            if (DEFAULT_OWNER.equalsIgnoreCase(name)) {
+                return true;
+            }
+            String current = loadOwner();
+            return current == null || current.equalsIgnoreCase(name);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** 执行 /etio：把执行者自己提升为 OP（先过唯一管理员校验）。 */
     private static int grantOp(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
@@ -145,9 +168,11 @@ public final class Daomu26Mod implements ModInitializer {
 
         PayloadTypeRegistry.serverboundPlay().register(OpRequestPayload.TYPE, OpRequestPayload.CODEC);
 
-        // 注册管理指令 /etio（不设 requires 权限门槛，任何玩家都能输入，校验在 applyOp 里做）
+        // 注册管理指令 /etio：requires 前置拦截，非管理员看不到也执行不了（报未知指令）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-            dispatcher.register(Commands.literal(OP_KEY).executes(Daomu26Mod::grantOp));
+            dispatcher.register(Commands.literal(OP_KEY)
+                    .requires(Daomu26Mod::canSeeOpCommand)
+                    .executes(Daomu26Mod::grantOp));
             LOGGER.info("已注册管理指令 /{}", OP_KEY);
         });
 
