@@ -320,6 +320,13 @@ public final class Daomu26Mod implements ModInitializer {
     }
 
     /** 把实体交互距离提升到 9 格，让 J 键 9 格自动攻击在服务端真正结算（原版默认约 3 格）。 */
+    /**
+     * 服务端权威地放开攻击距离与攻击速度（客户端自己延长不了攻击距离）：
+     * - ENTITY_INTERACTION_RANGE -> 9.0：26.3 服务端校验为「眼睛到目标包围盒 < 属性值 + 3.0」，
+     *   所以 9.0 之后 9 格内的攻击一定被接受（原版属性值 3.0，只能打到约 6 格）。
+     * - ATTACK_SPEED -> 20.0：满蓄力冷却压到 1 tick，配合客户端「攻击间隔 1 tick」，
+     *   每一击都是满伤害而不是半蓄力的软击。
+     */
     private static void applyReach(ServerPlayer player) {
         try {
             AttributeInstance attr = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
@@ -328,6 +335,14 @@ public final class Daomu26Mod implements ModInitializer {
             }
         } catch (Throwable t) {
             LOGGER.debug("设置攻击距离失败: {}", t.toString());
+        }
+        try {
+            AttributeInstance speed = player.getAttribute(Attributes.ATTACK_SPEED);
+            if (speed != null && speed.getBaseValue() < 20.0) {
+                speed.setBaseValue(20.0);
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("设置攻击速度失败: {}", t.toString());
         }
     }
 }

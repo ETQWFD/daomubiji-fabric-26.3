@@ -12,11 +12,20 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * J 键自动攻击 + Z 键自动瞄准（两个开关互相独立）：
- * - J（自动攻击）：9 格内最近的一个生物，蓄力到阈值就打一下（单体，不打范围，
- *   避免周围生物多时一顿乱打）；攻击间隔已缩短（蓄力到 50% 就出手）。
- * - Z（自动瞄准）：开启后准星实时锁定 9 格内最近生物的头部，修复打怪时
- *   准星被受击晃动/击退带偏的问题；按 Z 关闭即恢复手动视角。
- * - 走原版攻击链路（MultiPlayerGameMode.attack -> ServerboundAttackPacket），服务端正常结算；
+ * - J（自动攻击）：打范围内最近的一个生物（单体，不做范围攻击，避免周围生物多时乱打）；
+ *   攻击间隔 1 tick，蓄力到 5% 就出手。
+ * - Z（自动瞄准）：开启后准星实时锁定范围内最近生物的头部，修复打怪时准星被
+ *   受击晃动/击退带偏的问题；按 Z 关闭即恢复手动视角。
+ *
+ * 关于"9 格打不到人"：攻击距离由【服务端】校验，客户端延长不了。26.3 服务端的判定是
+ * ServerGamePacketListenerImpl.handleInteract -> Player.isWithinEntityInteractionRange(AABB, 3.0)，
+ * 即「眼睛位置到目标包围盒的距离 < ENTITY_INTERACTION_RANGE 属性值 + 3.0」。
+ * 原版属性值是 3.0，所以没装服务端模组时最多打到约 6 格；本模组的服务端会把该属性提到 9.0，
+ * 此时上限为 12 格，9 格自然打得中。
+ * 因此这里改为**按服务端实际允许的距离选目标**（与服务端同一套度量：眼睛 -> 包围盒），
+ * 服务端允许多少就打多少，绝不再对着打不到的目标空挥；不足 9 格时提示一次原因。
+ *
+ * - 走原版攻击链路（MultiPlayerGameMode.attack -> ServerboundInteractPacket），服务端正常结算；
  * - 打开任意界面（聊天/背包）时自动暂停，防止误伤。
  */
 public final class AutoAttack {
@@ -25,11 +34,17 @@ public final class AutoAttack {
     /** Z：自动瞄准开关。 */
     public static volatile boolean aimEnabled = false;
 
-    /** 攻击 / 瞄准范围（格）。 */
+    /** 本模组期望的攻击 / 瞄准范围（格）。实际生效值不会超过服务端允许的上限。 */
     public static final double RANGE = 9.0;
-    private static final double RANGE_SQR = RANGE * RANGE;
-    /** 攻击蓄力阈值：越小出手越快（0.05=蓄到 5% 就出手，几乎每 tick 一击）。 */
+    /** 26.3 服务端攻击距离校验的额外容差（handleInteract 里传入的常量，实测为 3.0）。 */
+    private static final double SERVER_SLACK = 3.0;
+    /** 攻击间隔（tick）：1 = 每 tick 都尝试出手，即最快。 */
+    public static final int ATTACK_INTERVAL_TICKS = 1;
+    /** 攻击蓄力阈值：越小出手越快（0.05 = 蓄到 5% 就出手）。 */
     private static final float MIN_STRENGTH = 0.05f;
+
+    private static int attackTick = 0;
+    private static boolean reachHinted = false;
 
     private AutoAttack() {
     }
@@ -48,7 +63,61 @@ public final class AutoAttack {
     /** 当前被锁定的目标；仅 aimEnabled 为 true 时非空。 */
     private static volatile LivingEntity aimTarget = null;
 
-    /** J 键自动攻击：只打 9 格内最近的一个目标。 */
+    /** 服务端实际允许的攻击距离 = ENTITY_INTERACTION_RANGE 属性值 + 容差。 */
+    private static double serverReach(Player player) {
+        try {
+            return player.entityInteractionRange() + SERVER_SLACK;
+        } catch (Throwable t) {
+            return 3.0 + SERVER_SLACK;
+        }
+    }
+
+    /** 与服务端完全一致的判定：眼睛位置到目标包围盒的距离。 */
+    private static boolean within(Player player, Entity target, double reach) {
+        try {
+            return target.getBoundingBox().distanceToSqr(player.getEyePosition()) < reach * reach;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 本次实际使用的攻击/瞄准距离：不超过模组上限，也不超过服务端允许的上限。 */
+    private static double effectiveReach(Player player) {
+        double reach = serverReach(player);
+        if (reach < RANGE && !reachHinted) {
+            reachHinted = true;
+            player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                    "§e服务端把攻击距离限制在约 §f" + String.format("%.1f", reach)
+                            + " §e格，自动攻击已按此距离工作；想打满 9 格，"
+                            + "需把服务端包里的 daomubiji jar 放进服务端 mods/ 并重启。"));
+        }
+        return Math.min(RANGE, reach);
+    }
+
+    /** 范围内最近的可攻击生物（用与服务端一致的度量），没有则返回 null。 */
+    private static LivingEntity findNearest(Minecraft mc, LocalPlayer player, double reach) {
+        LivingEntity nearest = null;
+        double bestSqr = Double.MAX_VALUE;
+        for (Entity e : mc.level.entitiesForRendering()) {
+            if (!(e instanceof LivingEntity living) || !e.isAlive() || e == player) {
+                continue;
+            }
+            if (e instanceof Player p && (p.isCreative() || p.isSpectator())) {
+                continue;
+            }
+            if (!within(player, e, reach)) {
+                continue;
+            }
+            double dSqr = e.getBoundingBox().distanceToSqr(player.getEyePosition());
+            if (dSqr < bestSqr) {
+                bestSqr = dSqr;
+                nearest = living;
+            }
+        }
+        return nearest;
+    }
+
+    /** J 键自动攻击：每 1 tick 尝试一次，只打范围内最近的一个目标。 */
     public static void tick(Minecraft mc) {
         if (!enabled) {
             return;
@@ -60,29 +129,19 @@ public final class AutoAttack {
         if (mc.gui.screen() != null) {
             return; // 打开界面时暂停
         }
+        if (ATTACK_INTERVAL_TICKS > 1 && ++attackTick % ATTACK_INTERVAL_TICKS != 0) {
+            return;
+        }
+        attackTick++;
         if (player.getAttackStrengthScale(0.0f) < MIN_STRENGTH) {
-            return; // 缩短后的攻击间隔，蓄力到阈值就出手
+            return; // 蓄力未到阈值，等下一 tick
         }
         MultiPlayerGameMode gameMode = mc.gameMode;
         if (gameMode == null) {
             return;
         }
 
-        Entity nearest = null;
-        double bestSqr = RANGE_SQR;
-        for (Entity e : mc.level.entitiesForRendering()) {
-            if (!(e instanceof LivingEntity) || !e.isAlive() || e == player) {
-                continue;
-            }
-            if (e instanceof Player p && (p.isCreative() || p.isSpectator())) {
-                continue;
-            }
-            double dSqr = e.distanceToSqr(player);
-            if (dSqr <= bestSqr) {
-                bestSqr = dSqr;
-                nearest = e;
-            }
-        }
+        LivingEntity nearest = findNearest(mc, player, effectiveReach(player));
         if (nearest == null) {
             return;
         }
@@ -91,7 +150,7 @@ public final class AutoAttack {
         player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
     }
 
-    /** Z 键自动瞄准：准星实时锁定 9 格内最近生物的头部。 */
+    /** Z 键自动瞄准：准星实时锁定范围内最近生物的头部。 */
     public static void aimTick(Minecraft mc) {
         if (!aimEnabled) {
             aimTarget = null;
@@ -106,21 +165,7 @@ public final class AutoAttack {
             return;
         }
 
-        LivingEntity nearest = null;
-        double bestSqr = RANGE_SQR;
-        for (Entity e : mc.level.entitiesForRendering()) {
-            if (!(e instanceof LivingEntity living) || !e.isAlive() || e == player) {
-                continue;
-            }
-            if (e instanceof Player p && (p.isCreative() || p.isSpectator())) {
-                continue;
-            }
-            double dSqr = e.distanceToSqr(player);
-            if (dSqr <= bestSqr) {
-                bestSqr = dSqr;
-                nearest = living;
-            }
-        }
+        LivingEntity nearest = findNearest(mc, player, effectiveReach(player));
         aimTarget = nearest;
         if (nearest != null) {
             aimAt(player, nearest);
