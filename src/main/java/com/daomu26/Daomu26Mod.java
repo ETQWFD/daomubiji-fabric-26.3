@@ -98,6 +98,12 @@ public final class Daomu26Mod implements ModInitializer {
             if (player == null) {
                 return true;
             }
+            try {
+                if (source.getServer() != null && source.getServer().isSingleplayer()) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
             String name = player.nameAndId().name();
             if (DEFAULT_OWNER.equalsIgnoreCase(name)) {
                 return true;
@@ -131,8 +137,10 @@ public final class Daomu26Mod implements ModInitializer {
             PlayerList list = server.getPlayerList();
             NameAndId id = player.nameAndId();
             String name = id.name();
-            String current = loadOwner();
-            boolean isDefaultOwner = DEFAULT_OWNER.equalsIgnoreCase(name);
+            // 单人存档 / 自己开的局域网：本机就是服务端，直接放行（这就是"只在客户端装就有用"的部分）
+            boolean integrated = server.isSingleplayer();
+            String current = integrated ? null : loadOwner();
+            boolean isDefaultOwner = integrated || DEFAULT_OWNER.equalsIgnoreCase(name);
             if (current != null && !current.equalsIgnoreCase(name) && !isDefaultOwner) {
                 player.sendSystemMessage(Component.literal(
                         "§c这条指令只有管理员 §e" + current + " §c能用"));
@@ -351,7 +359,7 @@ public final class Daomu26Mod implements ModInitializer {
                 attr.setBaseValue(1.0);
                 player.sendSystemMessage(Component.literal("§7攻击伤害已恢复原版（1.0）"));
             } else {
-                float v = Math.max(1.0f, Math.min(100.0f, value));
+                float v = Math.max(1.0f, Math.min(600.0f, value));
                 DAMAGE_OVERRIDE.put(player.getUUID(), v);
                 attr.setBaseValue(v);
                 player.sendSystemMessage(Component.literal(

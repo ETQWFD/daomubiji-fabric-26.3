@@ -11,6 +11,8 @@ import java.nio.file.Path;
  * 用极简 key=value 文本，避免引第三方序列化；文件放在 config/daomubiji-gui.properties。
  */
 public final class GuiConfig {
+    /** 自定义攻击伤害上限（服务端按此 clamp）。 */
+    public static final float MAX_DAMAGE = 600.0f;
     /** 9 套主题色（ARGB），顺序与菜单里的色块一致。 */
     public static final int[] THEMES = {
             0xFF3D8BFF, // 0 蓝色

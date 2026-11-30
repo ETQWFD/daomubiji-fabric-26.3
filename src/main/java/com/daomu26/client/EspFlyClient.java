@@ -152,11 +152,13 @@ public final class EspFlyClient implements ClientModInitializer {
 
         try {
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "esp"), EspHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "dmg"), DamageNumbers::render);
         } catch (Throwable t) {
             com.daomu26.Daomu26Mod.LOGGER.warn("ESP HUD 注册失败（键位仍可用）: {}", t.toString());
         }
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            DamageNumbers.tick(client);
             try {
                 tickCounter++;
                 resetStatesOnWorldChange(client);

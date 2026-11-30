@@ -34,6 +34,8 @@ public final class ClickGui extends Screen {
     private final List<Cat> cats = new ArrayList<>();
     private final List<Hit> hits = new ArrayList<>();
     private boolean settingsOpen = false;
+    private int scroll = 0;
+    private int lastMods = 0;
 
     private static final int A_ATTACK = 0;
     private static final int A_AIM = 1;
@@ -98,14 +100,27 @@ public final class ClickGui extends Screen {
         int theme = GuiConfig.themeColor();
         int themeDark = darken(theme, 0.55f);
 
+        // 先按当前展开状态算出内容总高，再把滚动量夹在合法范围
+        int contentH = HEAD_H + 2 + 20;
+        for (Cat cat : cats) {
+            contentH += HEAD_H + (cat.open ? cat.rows.length * ROW_H : 0) + 3;
+        }
+        int contentTop = Y + HEAD_H + 2;
+        int maxScroll = Math.max(0, contentH - (g.guiHeight() - contentTop - 4));
+        if (scroll > maxScroll) scroll = maxScroll;
+        if (scroll < 0) scroll = 0;
+
         int y = Y;
         // 标题条
         g.fill(X, y, X + W, y + HEAD_H, theme);
         g.fill(X, y + HEAD_H - 1, X + W, y + HEAD_H, themeDark);
         g.text(this.font, Lang.t("gui.title"), X + 6, y + 5, 0xFF08101A, false);
-        String ver = "v1.61";
+        String ver = "v1.62";
         g.text(this.font, ver, X + W - 6 - this.font.width(ver), y + 5, 0xFF08101A, false);
-        y += HEAD_H + 2;
+        y = contentTop - scroll;
+
+        // 裁剪：内容只在标题条以下、屏幕底部以上可见，滚动不会糊到标题上
+        g.enableScissor(X, contentTop, X + W + 2, g.guiHeight());
 
         for (Cat cat : cats) {
             // 分类标题
@@ -116,7 +131,9 @@ public final class ClickGui extends Screen {
             g.text(this.font, arrow, X + W - 12, y + 5, COL_TEXT, false);
             final int headY = y;
             final Cat c = cat;
-            hits.add(new Hit(X, headY, W, HEAD_H, () -> c.open = !c.open));
+            if (headY >= contentTop) {
+                hits.add(new Hit(X, headY, W, HEAD_H, () -> c.open = !c.open));
+            }
             y += HEAD_H;
 
             if (cat.open) {
@@ -128,15 +145,28 @@ public final class ClickGui extends Screen {
                     drawState(g, row.action, X, y, theme);
                     final int rowY = y;
                     final int action = row.action;
-                    hits.add(new Hit(X, rowY, W, ROW_H, () -> onClick(action)));
+                    if (rowY >= contentTop - 1) {
+                        hits.add(new Hit(X, rowY, W, ROW_H, () -> onClick(action)));
+                    }
+                    if (action == A_DAMAGE && rowY >= contentTop - 1) {
+                        // 后加的两个热区在反向遍历时先命中，避免被整行吃掉
+                        int incX = X + W - 20;
+                        int decX = X + W - 78;
+                        hits.add(new Hit(incX, rowY + 1, 16, ROW_H - 2, () -> changeDamage(1.0f)));
+                        hits.add(new Hit(decX, rowY + 1, 16, ROW_H - 2, () -> changeDamage(-1.0f)));
+                    }
                     y += ROW_H;
                 }
             }
             y += 3;
         }
 
+        g.disableScissor();
+
         // 底部提示
-        g.text(this.font, Lang.t("tip.scroll"), X, y + 2, COL_MUTED, false);
+        if (y + 12 < g.guiHeight()) {
+            g.text(this.font, Lang.t("tip.scroll"), X, y + 2, COL_MUTED, false);
+        }
 
         if (settingsOpen) {
             drawSettings(g, mouseX, mouseY, theme, themeDark);
@@ -258,7 +288,9 @@ public final class ClickGui extends Screen {
     }
 
     private void changeDamage(float delta) {
-        GuiConfig.damageValue = Math.max(1.0f, Math.min(100.0f, GuiConfig.damageValue + delta));
+        // 默认每步 10；按住 Shift 每步 1（微调），按住 Ctrl 每步 100（快速拉满）
+        float step = ((lastMods & 0x2) != 0) ? 100.0f : (((lastMods & 0x1) != 0) ? 1.0f : 10.0f);
+        GuiConfig.damageValue = Math.max(1.0f, Math.min(GuiConfig.MAX_DAMAGE, GuiConfig.damageValue + delta * step));
         GuiConfig.damageOn = true;
         GuiConfig.save();
         DamageSender.push();
@@ -266,37 +298,15 @@ public final class ClickGui extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() != 0) {
-            return super.mouseClicked(event, doubleClick);
-        }
         double mx = event.x();
         double my = event.y();
-
-        // 1) 伤害行的 < > 箭头优先于整行点击
-        int y = Y + HEAD_H + 2;
-        for (Cat cat : cats) {
-            y += HEAD_H;
-            if (cat.open) {
-                for (Row row : cat.rows) {
-                    if (row.action() == A_DAMAGE && my >= y && my < y + ROW_H) {
-                        int incX = X + W - 20;
-                        int decX = X + W - 78;
-                        if (mx >= incX && mx < incX + 16) {
-                            changeDamage(1.0f);
-                            return true;
-                        }
-                        if (mx >= decX && mx < decX + 16) {
-                            changeDamage(-1.0f);
-                            return true;
-                        }
-                    }
-                    y += ROW_H;
-                }
-            }
-            y += 3;
+        int btn = event.button();
+        lastMods = event.modifiers();
+        // 26.3 的 MouseButtonEvent.button() 可能是 0 基(HID/GLFW) 或 1 基，左键两种都放行
+        if (btn != 0 && btn != 1) {
+            return super.mouseClicked(event, doubleClick);
         }
-
-        // 2) 通用热区（分类标题 / 功能行 / 设置里的色块与语言）
+        // 反向遍历：后登记的热区（伤害行的 < > 箭头）优先命中
         for (int i = hits.size() - 1; i >= 0; i--) {
             Hit h = hits.get(i);
             if (mx >= h.x() && mx < h.x() + h.w() && my >= h.y() && my < h.y() + h.h()) {
@@ -304,6 +314,12 @@ public final class ClickGui extends Screen {
                 return true;
             }
         }
+        return true;
+    }
+
+    @Override
+    public boolean mouseScrolled(double mx, double my, double dx, double dy) {
+        scroll = Math.max(0, scroll - (int) Math.round(dy * 14));
         return true;
     }
 
