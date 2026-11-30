@@ -26,6 +26,8 @@ import java.util.List;
  */
 public final class EspHud {
     public static volatile boolean enabled = false;
+    /** 这一帧实际框到的目标数（HUD 状态条用来显示“开了但视野内 0 个”）。 */
+    public static volatile int lastCount = 0;
 
     private static final double MAX_DISTANCE = 64.0;
     private static final int MAX_OBJECTS = 48;
@@ -80,6 +82,7 @@ public final class EspHud {
         }
         if (!targets.isEmpty()) {
             targets.sort(Comparator.comparingDouble(e -> e.distanceToSqr(mc.player)));
+            lastCount = targets.size();
             if (targets.size() > MAX_OBJECTS) {
                 targets = targets.subList(0, MAX_OBJECTS);
             }
