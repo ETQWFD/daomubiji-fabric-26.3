@@ -39,7 +39,7 @@ public final class AutoAttack {
     /** 26.3 服务端攻击距离校验的额外容差（handleInteract 里传入的常量，实测为 3.0）。 */
     private static final double SERVER_SLACK = 3.0;
     /** 攻击间隔（tick）：1 = 每 tick 都尝试出手，即最快。 */
-    public static final int ATTACK_INTERVAL_TICKS = 1;
+    /** 间隔改为可配置：GuiConfig.attackInterval，0 = 每 tick 都打。 */
     /** 攻击蓄力阈值：越小出手越快（0.05 = 蓄到 5% 就出手）。 */
     private static final float MIN_STRENGTH = 0.05f;
 
@@ -83,15 +83,16 @@ public final class AutoAttack {
 
     /** 本次实际使用的攻击/瞄准距离：不超过模组上限，也不超过服务端允许的上限。 */
     private static double effectiveReach(Player player) {
+        double want = Math.max(1.0, Math.min(GuiConfig.MAX_REACH, GuiConfig.attackReach));
         double reach = serverReach(player);
-        if (reach < RANGE && !reachHinted) {
+        if (reach < want && !reachHinted) {
             reachHinted = true;
             player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                    "§e服务端把攻击距离限制在约 §f" + String.format("%.1f", reach)
-                            + " §e格，自动攻击已按此距离工作；想打满 9 格，"
-                            + "需把服务端包里的 daomubiji jar 放进服务端 mods/ 并重启。"));
+                    "§e服务端当前只允许约 §f" + String.format("%.1f", reach)
+                            + " §e格，已按这个距离工作；想要更远，"
+                            + "需服务端也装本模组（会自动同步你设的距离）。"));
         }
-        return Math.min(RANGE, reach);
+        return Math.min(want, reach);
     }
 
     /** 范围内最近的可攻击生物（用与服务端一致的度量），没有则返回 null。 */
@@ -129,10 +130,13 @@ public final class AutoAttack {
         if (mc.gui.screen() != null) {
             return; // 打开界面时暂停
         }
-        if (ATTACK_INTERVAL_TICKS > 1 && ++attackTick % ATTACK_INTERVAL_TICKS != 0) {
+        int interval = Math.max(0, Math.min(20, GuiConfig.attackInterval));
+        if (interval > 0 && ++attackTick % (interval + 1) != 0) {
             return;
         }
-        attackTick++;
+        if (interval == 0) {
+            attackTick++;
+        }
         if (player.getAttackStrengthScale(0.0f) < MIN_STRENGTH) {
             return; // 蓄力未到阈值，等下一 tick
         }

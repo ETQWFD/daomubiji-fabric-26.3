@@ -38,6 +38,11 @@ public final class GuiConfig {
     /** 自定义攻击伤害开关与数值（<=0 表示关闭）。 */
     public static volatile boolean damageOn = false;
     public static volatile float damageValue = 20.0f;
+    /** 自动攻击间隔（tick，0 = 每 tick 都打，最快）。 */
+    public static volatile int attackInterval = 1;
+    /** 自动攻击距离（格，1~64）。 */
+    public static volatile float attackReach = 9.0f;
+    public static final float MAX_REACH = 64.0f;
 
     private static boolean loaded = false;
 
@@ -77,7 +82,9 @@ public final class GuiConfig {
                     case "language" -> language = clampInt(v, 0, 1, 0);
                     case "theme" -> theme = clampInt(v, 0, THEMES.length - 1, 0);
                     case "damageOn" -> damageOn = "true".equalsIgnoreCase(v);
-                    case "damageValue" -> damageValue = clampFloat(v, 1.0f, 100.0f, 20.0f);
+                    case "damageValue" -> damageValue = clampFloat(v, 1.0f, MAX_DAMAGE, 20.0f);
+                    case "attackInterval" -> attackInterval = clampInt(v, 0, 20, 1);
+                    case "attackReach" -> attackReach = clampFloat(v, 1.0f, MAX_REACH, 9.0f);
                     default -> {
                     }
                 }
@@ -92,7 +99,9 @@ public final class GuiConfig {
             String text = "language=" + language + "\n"
                     + "theme=" + theme + "\n"
                     + "damageOn=" + damageOn + "\n"
-                    + "damageValue=" + damageValue + "\n";
+                    + "damageValue=" + damageValue + "\n"
+                    + "attackInterval=" + attackInterval + "\n"
+                    + "attackReach=" + attackReach + "\n";
             Files.writeString(file(), text, StandardCharsets.UTF_8);
         } catch (Throwable ignored) {
             // 写失败不影响游戏

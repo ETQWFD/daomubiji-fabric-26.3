@@ -12,8 +12,8 @@ public final class Lang {
     private static final Map<String, String> EN = new HashMap<>();
 
     static {
-        zh("gui.title", "盗墓笔记");
-        en("gui.title", "Daomu Biji");
+        zh("gui.title", "盗墓之笔记");
+        en("gui.title", "Dao Mu Zhi Bi Ji");
 
         zh("cat.combat", "战斗");
         en("cat.combat", "Combat");
@@ -30,13 +30,17 @@ public final class Lang {
         en("row.attack", "Auto Attack");
         zh("row.aim", "自动瞄准");
         en("row.aim", "Auto Aim");
+        zh("row.interval", "攻击间隔");
+        en("row.interval", "Attack Delay");
+        zh("row.reach", "攻击距离");
+        en("row.reach", "Attack Reach");
         zh("row.damage", "攻击伤害");
         en("row.damage", "Attack Damage");
         zh("row.fly", "飞行");
         en("row.fly", "Flight");
         zh("row.esp", "实体 ESP");
         en("row.esp", "Entity ESP");
-        zh("row.xray", "矿透（石头变玻璃）");
+        zh("row.xray", "矿透");
         en("row.xray", "X-Ray");
         zh("row.inv", "无敌");
         en("row.inv", "Invincibility");
@@ -47,6 +51,8 @@ public final class Lang {
         zh("row.nofall", "防摔");
         en("row.nofall", "No Fall");
 
+        zh("state.instant", "瞬间");
+        en("state.instant", "INSTANT");
         zh("state.on", "开启");
         en("state.on", "ON");
         zh("state.off", "关闭");

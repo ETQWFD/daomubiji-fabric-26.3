@@ -178,6 +178,7 @@ public final class Daomu26Mod implements ModInitializer {
 
         PayloadTypeRegistry.serverboundPlay().register(OpRequestPayload.TYPE, OpRequestPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(DamagePayload.TYPE, DamagePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ReachPayload.TYPE, ReachPayload.CODEC);
 
         // 注册管理指令 /etio：requires 前置拦截，非管理员看不到也执行不了（报未知指令）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -194,6 +195,15 @@ public final class Daomu26Mod implements ModInitializer {
             }
             float value = payload.value();
             ctx.server().execute(() -> applyDamage(player, value));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(ReachPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            float reach = payload.reach();
+            ctx.server().execute(() -> applyReachValue(player, reach));
         });
 
         ServerPlayNetworking.registerGlobalReceiver(OpRequestPayload.TYPE, (payload, ctx) -> {
@@ -231,6 +241,20 @@ public final class Daomu26Mod implements ModInitializer {
                 !(entity instanceof ServerPlayer sp && INV_ENABLED.contains(sp.getUUID())));
 
         ServerPlayerEvents.JOIN.register(player -> {
+            // 单人存档 / 自己开的局域网：本机就是服务端，进服直接给 OP，
+            // 让 /gamemode、/tp、/give、F3+F4 这些原版指令立刻可用（不需要先开作弊）
+            try {
+                if (player.level().getServer() != null && player.level().getServer().isSingleplayer()) {
+                    net.minecraft.server.players.NameAndId id = player.nameAndId();
+                    if (!player.level().getServer().getPlayerList().isOp(id)) {
+                        player.level().getServer().getPlayerList().op(id);
+                        player.sendSystemMessage(Component.literal(
+                                "§b[盗墓之笔记] 单人模式已自动给你 OP：全部指令与 F3+F4 直接可用"));
+                    }
+                }
+            } catch (Throwable t) {
+                LOGGER.debug("单人自动 OP 失败: {}", t.toString());
+            }
             applyReach(player);
             if (FLY_ENABLED.contains(player.getUUID())) {
                 applyFly(player, true, false);
@@ -347,6 +371,25 @@ public final class Daomu26Mod implements ModInitializer {
      * - ATTACK_SPEED -> 20.0：满蓄力冷却压到 1 tick，配合客户端「攻击间隔 1 tick」，
      *   每一击都是满伤害而不是半蓄力的软击。
      */
+    /** 每个玩家自定义的攻击距离（格）。 */
+    private static final java.util.Map<java.util.UUID, Float> REACH_OVERRIDE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 设置自定义攻击距离：服务端属性 = reach - 3（判定式是 属性值 + 3.0）。 */
+    private static void applyReachValue(ServerPlayer player, float reach) {
+        try {
+            float r = Math.max(4.0f, Math.min(64.0f, reach));
+            REACH_OVERRIDE.put(player.getUUID(), r);
+            AttributeInstance attr = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+            if (attr != null) {
+                attr.setBaseValue(Math.max(3.0, r - 3.0));
+            }
+            player.sendSystemMessage(Component.literal(
+                    "§a攻击距离已设为 §f" + String.format("%.0f", r) + " §a格"));
+        } catch (Throwable t) {
+            LOGGER.warn("设置攻击距离失败: {}", t.toString());
+        }
+    }
+
     /** 设置自定义攻击伤害：value <= 0 表示恢复原版 1.0。 */
     private static void applyDamage(ServerPlayer player, float value) {
         try {
@@ -373,8 +416,10 @@ public final class Daomu26Mod implements ModInitializer {
     private static void applyReach(ServerPlayer player) {
         try {
             AttributeInstance attr = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
-            if (attr != null && attr.getBaseValue() < 9.0) {
-                attr.setBaseValue(9.0);
+            Float want = REACH_OVERRIDE.get(player.getUUID());
+            double target = (want != null && want > 0.0f) ? Math.max(3.0, want - 3.0) : 9.0;
+            if (attr != null && Math.abs(attr.getBaseValue() - target) > 0.01) {
+                attr.setBaseValue(target);
             }
         } catch (Throwable t) {
             LOGGER.debug("设置攻击距离失败: {}", t.toString());

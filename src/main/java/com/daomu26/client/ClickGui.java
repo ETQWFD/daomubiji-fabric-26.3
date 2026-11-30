@@ -21,9 +21,9 @@ import java.util.List;
 public final class ClickGui extends Screen {
     private static final int X = 8;
     private static final int Y = 8;
-    private static final int W = 170;
-    private static final int HEAD_H = 18;
-    private static final int ROW_H = 17;
+    private static final int W = 160;
+    private static final int HEAD_H = 14;
+    private static final int ROW_H = 13;
 
     private static final int COL_BG = 0xE60B0F16;
     private static final int COL_ROW = 0xD9121A26;
@@ -46,6 +46,8 @@ public final class ClickGui extends Screen {
     private static final int A_INV = 6;
     private static final int A_NOFALL = 7;
     private static final int A_SETTINGS = 8;
+    private static final int A_INTERVAL = 9;
+    private static final int A_REACH = 10;
 
     private record Hit(int x, int y, int w, int h, Runnable action) {
     }
@@ -70,7 +72,9 @@ public final class ClickGui extends Screen {
         cats.add(new Cat("cat.combat",
                 new Row("row.attack", A_ATTACK),
                 new Row("row.aim", A_AIM),
-                new Row("row.damage", A_DAMAGE)));
+                new Row("row.damage", A_DAMAGE),
+                new Row("row.interval", A_INTERVAL),
+                new Row("row.reach", A_REACH)));
         cats.add(new Cat("cat.move",
                 new Row("row.fly", A_FLY)));
         cats.add(new Cat("cat.visual",
@@ -114,8 +118,8 @@ public final class ClickGui extends Screen {
         // 标题条
         g.fill(X, y, X + W, y + HEAD_H, theme);
         g.fill(X, y + HEAD_H - 1, X + W, y + HEAD_H, themeDark);
-        g.text(this.font, Lang.t("gui.title"), X + 6, y + 5, 0xFF08101A, false);
-        String ver = "v1.62";
+        g.text(this.font, Lang.t("gui.title"), X + 6, y + 3, 0xFF08101A, false);
+        String ver = "by ETC";
         g.text(this.font, ver, X + W - 6 - this.font.width(ver), y + 5, 0xFF08101A, false);
         y = contentTop - scroll;
 
@@ -126,9 +130,9 @@ public final class ClickGui extends Screen {
             // 分类标题
             boolean hoverHead = mouseX >= X && mouseX < X + W && mouseY >= y && mouseY < y + HEAD_H;
             g.fill(X, y, X + W, y + HEAD_H, hoverHead ? theme : themeDark);
-            g.text(this.font, Lang.t(cat.labelKey), X + 6, y + 5, COL_TEXT, false);
+            g.text(this.font, Lang.t(cat.labelKey), X + 5, y + 3, COL_TEXT, false);
             String arrow = cat.open ? "-" : "+";
-            g.text(this.font, arrow, X + W - 12, y + 5, COL_TEXT, false);
+            g.text(this.font, arrow, X + W - 9, y + 3, COL_TEXT, false);
             final int headY = y;
             final Cat c = cat;
             if (headY >= contentTop) {
@@ -141,19 +145,21 @@ public final class ClickGui extends Screen {
                     boolean hoverRow = mouseX >= X && mouseX < X + W && mouseY >= y && mouseY < y + ROW_H;
                     g.fill(X, y, X + W, y + ROW_H, hoverRow ? 0xE62A3A52 : COL_ROW);
                     g.fill(X, y, X + 2, y + ROW_H, theme);
-                    g.text(this.font, Lang.t(row.labelKey), X + 8, y + 4, COL_TEXT, false);
+                    g.text(this.font, Lang.t(row.labelKey), X + 6, y + 3, COL_TEXT, false);
                     drawState(g, row.action, X, y, theme);
                     final int rowY = y;
                     final int action = row.action;
                     if (rowY >= contentTop - 1) {
                         hits.add(new Hit(X, rowY, W, ROW_H, () -> onClick(action)));
                     }
-                    if (action == A_DAMAGE && rowY >= contentTop - 1) {
+                    if ((action == A_DAMAGE || action == A_INTERVAL || action == A_REACH)
+                            && rowY >= contentTop - 1) {
                         // 后加的两个热区在反向遍历时先命中，避免被整行吃掉
-                        int incX = X + W - 20;
-                        int decX = X + W - 78;
-                        hits.add(new Hit(incX, rowY + 1, 16, ROW_H - 2, () -> changeDamage(1.0f)));
-                        hits.add(new Hit(decX, rowY + 1, 16, ROW_H - 2, () -> changeDamage(-1.0f)));
+                        int incX = X + W - 12;
+                        int decX = X + W - 66;
+                        final int act = action;
+                        hits.add(new Hit(incX, rowY + 1, 12, ROW_H - 2, () -> changeNumber(act, 1)));
+                        hits.add(new Hit(decX, rowY + 1, 12, ROW_H - 2, () -> changeNumber(act, -1)));
                     }
                     y += ROW_H;
                 }
@@ -173,6 +179,16 @@ public final class ClickGui extends Screen {
         }
     }
 
+    /** 数值行：< 值 >，箭头贴在行尾。 */
+    private void drawNumber(GuiGraphicsExtractor g, int x, int y, String val, int color, boolean active) {
+        int incX = x + W - 10;
+        int decX = x + W - 64;
+        g.text(this.font, ">", incX, y + 3, color, false);
+        g.text(this.font, "<", decX, y + 3, color, false);
+        int vx = decX + 8 + (44 - this.font.width(val)) / 2;
+        g.text(this.font, val, vx, y + 3, active ? COL_TEXT : COL_MUTED, false);
+    }
+
     private void drawState(GuiGraphicsExtractor g, int action, int x, int y, int theme) {
         String right;
         int color = theme;
@@ -186,17 +202,22 @@ public final class ClickGui extends Screen {
             case A_FLY -> right = isFlying() ? Lang.t("state.on") : Lang.t("state.off");
             case A_DAMAGE -> {
                 String val = GuiConfig.damageOn ? String.format("%.1f", GuiConfig.damageValue) : Lang.t("state.off");
-                int incX = x + W - 18;
-                int decX = x + W - 74;
-                g.text(this.font, ">", incX, y + 4, color, false);
-                g.text(this.font, "<", decX, y + 4, color, false);
-                int vx = decX + 12 + (54 - this.font.width(val)) / 2;
-                g.text(this.font, val, vx, y + 4, GuiConfig.damageOn ? COL_TEXT : COL_MUTED, false);
+                drawNumber(g, x, y, val, color, GuiConfig.damageOn);
+                return;
+            }
+            case A_INTERVAL -> {
+                int iv = GuiConfig.attackInterval;
+                String val = iv == 0 ? Lang.t("state.instant") : String.format("%.1f", iv / 20.0f) + "s";
+                drawNumber(g, x, y, val, color, true);
+                return;
+            }
+            case A_REACH -> {
+                drawNumber(g, x, y, String.format("%.0f", GuiConfig.attackReach) + "m", color, true);
                 return;
             }
             default -> right = "";
         }
-        g.text(this.font, right, x + W - 8 - this.font.width(right), y + 4, color, false);
+        g.text(this.font, right, x + W - 5 - this.font.width(right), y + 3, color, false);
     }
 
     private void drawSettings(GuiGraphicsExtractor g, int mouseX, int mouseY, int theme, int themeDark) {
@@ -272,7 +293,20 @@ public final class ClickGui extends Screen {
             case A_ATTACK -> AutoAttack.enabled = !AutoAttack.enabled;
             case A_AIM -> AutoAttack.setAim(!AutoAttack.aimEnabled);
             case A_DAMAGE -> {
-                GuiConfig.damageOn = !GuiConfig.damageOn;
+                // 点整行循环切换：关闭 -> 20 -> 100 -> 300 -> 600 -> 关闭
+                float v = GuiConfig.damageValue;
+                if (!GuiConfig.damageOn) {
+                    GuiConfig.damageValue = (v >= 600.0f) ? 20.0f : Math.max(20.0f, v);
+                    GuiConfig.damageOn = true;
+                } else if (v < 100.0f) {
+                    GuiConfig.damageValue = 100.0f;
+                } else if (v < 300.0f) {
+                    GuiConfig.damageValue = 300.0f;
+                } else if (v < 600.0f) {
+                    GuiConfig.damageValue = 600.0f;
+                } else {
+                    GuiConfig.damageOn = false;
+                }
                 GuiConfig.save();
                 DamageSender.push();
             }
@@ -281,9 +315,37 @@ public final class ClickGui extends Screen {
             case A_XRAY -> XrayPack.toggle(mc);
             case A_INV -> EspFlyClient.toggleInvFromGui(mc);
             case A_NOFALL -> NoFall.enabled = !NoFall.enabled;
+            case A_INTERVAL -> {
+                GuiConfig.attackInterval = GuiConfig.attackInterval == 0 ? 1 : 0;
+                GuiConfig.save();
+            }
+            case A_REACH -> {
+                float r = GuiConfig.attackReach;
+                GuiConfig.attackReach = r < 16f ? 16f : (r < 32f ? 32f : (r < 64f ? 64f : 9f));
+                GuiConfig.save();
+                ReachSender.push();
+            }
             case A_SETTINGS -> settingsOpen = !settingsOpen;
             default -> {
             }
+        }
+    }
+
+    /** 数值行增减：Shift 细调，Ctrl 大步。 */
+    private void changeNumber(int action, int dir) {
+        boolean shift = (lastMods & 0x1) != 0;
+        boolean ctrl = (lastMods & 0x2) != 0;
+        if (action == A_INTERVAL) {
+            int step = shift ? 1 : (ctrl ? 5 : 2);
+            GuiConfig.attackInterval = Math.max(0, Math.min(20, GuiConfig.attackInterval + dir * step));
+            GuiConfig.save();
+        } else if (action == A_REACH) {
+            float step = shift ? 1.0f : (ctrl ? 16.0f : 4.0f);
+            GuiConfig.attackReach = Math.max(1.0f, Math.min(GuiConfig.MAX_REACH, GuiConfig.attackReach + dir * step));
+            GuiConfig.save();
+            ReachSender.push();
+        } else {
+            changeDamage(dir);
         }
     }
 
