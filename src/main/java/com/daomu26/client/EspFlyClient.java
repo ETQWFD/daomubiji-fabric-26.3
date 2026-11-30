@@ -157,6 +157,14 @@ public final class EspFlyClient implements ClientModInitializer {
             com.daomu26.Daomu26Mod.LOGGER.warn("ESP HUD 注册失败（键位仍可用）: {}", t.toString());
         }
 
+        // 进服就把菜单里存着的伤害/距离重新推给服务端，
+        // 否则重进世界后服务端还是默认值，看起来就像"勾了没用"。
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            GuiConfig.load();
+            DamageSender.push();
+            ReachSender.push();
+        });
+
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             DamageNumbers.tick(client);
             try {
@@ -221,6 +229,13 @@ public final class EspFlyClient implements ClientModInitializer {
     }
 
     /** 菜单里读无敌状态用。 */
+    /** 飞行开关（不代表正在空中飞，落地也会保持开启）。 */
+    static volatile boolean flyEnabledLocal = false;
+
+    static boolean isFlyEnabled() {
+        return flyEnabledLocal;
+    }
+
     static boolean isInvEnabled() {
         return invEnabledLocal;
     }
@@ -254,6 +269,7 @@ public final class EspFlyClient implements ClientModInitializer {
         Object level = client.level;
         if (player == null || level == null) {
             invEnabledLocal = false;
+            flyEnabledLocal = false;
             flyPendingTakeoff = false;
             lastPlayer = null;
             NoFall.enabled = false;
@@ -264,6 +280,7 @@ public final class EspFlyClient implements ClientModInitializer {
         if (lastPlayer != player) {
             lastPlayer = player;
             invEnabledLocal = false;
+            flyEnabledLocal = false;
             flyPendingTakeoff = false;
             NoFall.enabled = false;
             AutoAttack.setAim(false);
@@ -446,20 +463,26 @@ public final class EspFlyClient implements ClientModInitializer {
         if (client.player == null) {
             return;
         }
-        boolean enabling = !client.player.getAbilities().mayfly;
+        boolean enabling = !flyEnabledLocal;
 
         // 服务端装了同一个 jar：走请求，由服务端权威切换 mayfly（任意 allow-flight 设置下均不被踢）
         if (ClientPlayNetworking.canSend(FlyTogglePayload.TYPE)) {
             flyPendingTakeoff = enabling;
             ClientPlayNetworking.send(FlyTogglePayload.INSTANCE);
+            flyEnabledLocal = enabling;
+            Abilities ab = client.player.getAbilities();
+            ab.mayfly = enabling;
+            ab.flying = enabling; // 点开就立刻离地，不用再按空格
+            client.player.onUpdateAbilities();
             if (!enabling) {
-                client.player.getAbilities().flying = false; // 本地先停飞，手感更干脆
+                ab.flying = false;
             }
             return;
         }
 
         // 服务端未装模组：本地降级，仅当服务器 allow-flight=true 时不会被浮空检测踢出
         Abilities abilities = client.player.getAbilities();
+        flyEnabledLocal = enabling;
         abilities.mayfly = enabling;
         abilities.flying = enabling; // 开启即起飞
         client.player.onUpdateAbilities();

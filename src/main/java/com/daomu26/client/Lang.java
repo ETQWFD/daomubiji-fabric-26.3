@@ -34,6 +34,10 @@ public final class Lang {
         en("row.interval", "Attack Delay");
         zh("row.reach", "攻击距离");
         en("row.reach", "Attack Reach");
+        zh("cat.item", "物品");
+        en("cat.item", "Items");
+        zh("row.items", "物品库");
+        en("row.items", "Item Panel");
         zh("row.damage", "攻击伤害");
         en("row.damage", "Attack Damage");
         zh("row.fly", "飞行");

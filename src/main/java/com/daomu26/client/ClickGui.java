@@ -11,19 +11,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 按 I 打开的菜单（ClickGUI）：
- *  - 打开即解除鼠标锁定，鼠标可以自由移动、点击；
- *  - 左上角是分类列表：点分类标题展开/收起（列表本身不可拖动）；
- *  - 点条目直接开关对应功能；最后一栏「设置」点开后会弹出设置面板，
- *    里面可以选 9 种主题颜色（默认蓝色）和 2 种语言（中文简体 / English）；
- *  - 全部在游戏窗口内绘制，不改任何原版界面。
+ * 按 I 打开的菜单（ClickGUI）。
+ *  - 两个独立窗口：功能窗口、物品窗口，都可以按住标题条拖动；
+ *  - 功能窗口：分类列表，点分类折叠，点条目光标开关，数值行可循环/微调；
+ *  - 物品窗口：点物品直接发放（不需要手打指令），发放走服务端 give。
  */
 public final class ClickGui extends Screen {
-    private static final int X = 8;
-    private static final int Y = 8;
+    /** 面板宽度与行高。 */
     private static final int W = 160;
     private static final int HEAD_H = 14;
     private static final int ROW_H = 13;
+
+    /** 功能窗口左上角（可拖动）。 */
+    private int px = 8;
+    private int py = 8;
+    /** 物品窗口左上角（可拖动，独立）。 */
+    private int ix = 178;
+    private int iy = 8;
+    private static final int IW = 176;
+    private static final int IROW = 15;
 
     private static final int COL_BG = 0xE60B0F16;
     private static final int COL_ROW = 0xD9121A26;
@@ -34,8 +40,15 @@ public final class ClickGui extends Screen {
     private final List<Cat> cats = new ArrayList<>();
     private final List<Hit> hits = new ArrayList<>();
     private boolean settingsOpen = false;
+    private boolean itemsOpen = false;
     private int scroll = 0;
+    private int itemScroll = 0;
     private int lastMods = 0;
+
+    private boolean dragMain = false;
+    private boolean dragItems = false;
+    private double dragOffX = 0;
+    private double dragOffY = 0;
 
     private static final int A_ATTACK = 0;
     private static final int A_AIM = 1;
@@ -48,6 +61,29 @@ public final class ClickGui extends Screen {
     private static final int A_SETTINGS = 8;
     private static final int A_INTERVAL = 9;
     private static final int A_REACH = 10;
+    private static final int A_ITEMS = 11;
+
+    /** 物品库里可一键发放的物品：id + 中文名。 */
+    private static final String[][] ITEMS = {
+            {"minecraft:stone", "石头"},
+            {"minecraft:oak_planks", "木板"},
+            {"minecraft:glass", "玻璃"},
+            {"minecraft:torch", "火把"},
+            {"minecraft:iron_ingot", "铁锭"},
+            {"minecraft:gold_ingot", "金锭"},
+            {"minecraft:diamond", "钻石"},
+            {"minecraft:netherite_ingot", "下界合金锭"},
+            {"minecraft:golden_apple", "金苹果"},
+            {"minecraft:ender_pearl", "末影珍珠"},
+            {"minecraft:bow", "弓"},
+            {"minecraft:arrow", "箭"},
+            {"minecraft:iron_sword", "铁剑"},
+            {"minecraft:diamond_pickaxe", "钻石镐"},
+            {"minecraft:shield", "盾牌"},
+            {"minecraft:tnt", "TNT"},
+            {"minecraft:water_bucket", "水桶"},
+            {"minecraft:cooked_beef", "熟牛排"}
+    };
 
     private record Hit(int x, int y, int w, int h, Runnable action) {
     }
@@ -83,6 +119,8 @@ public final class ClickGui extends Screen {
         cats.add(new Cat("cat.protect",
                 new Row("row.inv", A_INV),
                 new Row("row.nofall", A_NOFALL)));
+        cats.add(new Cat("cat.item",
+                new Row("row.items", A_ITEMS)));
         cats.add(new Cat("cat.settings",
                 new Row("row.theme", A_SETTINGS),
                 new Row("row.language", A_SETTINGS)));
@@ -103,63 +141,69 @@ public final class ClickGui extends Screen {
         hits.clear();
         int theme = GuiConfig.themeColor();
         int themeDark = darken(theme, 0.55f);
+        int guiH = g.guiHeight();
+        int guiW = g.guiWidth();
 
-        // 先按当前展开状态算出内容总高，再把滚动量夹在合法范围
+        // 拖动中的窗口不能跑出屏幕
+        px = clamp(px, 0, Math.max(0, guiW - W));
+        py = clamp(py, 0, Math.max(0, guiH - HEAD_H - 4));
+        ix = clamp(ix, 0, Math.max(0, guiW - IW));
+        iy = clamp(iy, 0, Math.max(0, guiH - HEAD_H - 4));
+
         int contentH = HEAD_H + 2 + 20;
         for (Cat cat : cats) {
             contentH += HEAD_H + (cat.open ? cat.rows.length * ROW_H : 0) + 3;
         }
-        int contentTop = Y + HEAD_H + 2;
-        int maxScroll = Math.max(0, contentH - (g.guiHeight() - contentTop - 4));
+        int contentTop = py + HEAD_H + 2;
+        int maxScroll = Math.max(0, contentH - (guiH - contentTop - 4));
         if (scroll > maxScroll) scroll = maxScroll;
         if (scroll < 0) scroll = 0;
 
-        int y = Y;
-        // 标题条
-        g.fill(X, y, X + W, y + HEAD_H, theme);
-        g.fill(X, y + HEAD_H - 1, X + W, y + HEAD_H, themeDark);
-        g.text(this.font, Lang.t("gui.title"), X + 6, y + 3, 0xFF08101A, false);
+        int y = py;
+        g.fill(px, y, px + W, y + HEAD_H, theme);
+        g.fill(px, y + HEAD_H - 1, px + W, y + HEAD_H, themeDark);
+        g.text(this.font, Lang.t("gui.title"), px + 6, y + 3, 0xFF08101A, false);
         String ver = "by ETC";
-        g.text(this.font, ver, X + W - 6 - this.font.width(ver), y + 5, 0xFF08101A, false);
+        g.text(this.font, ver, px + W - 6 - this.font.width(ver), y + 3, 0xFF08101A, false);
+        // 标题条：拖动热区（放在最后注册也无效，反向遍历要先命中，所以单独判断）
+        final int titleY = y;
         y = contentTop - scroll;
 
-        // 裁剪：内容只在标题条以下、屏幕底部以上可见，滚动不会糊到标题上
-        g.enableScissor(X, contentTop, X + W + 2, g.guiHeight());
+        g.enableScissor(px, contentTop, px + W + 2, guiH);
 
         for (Cat cat : cats) {
-            // 分类标题
-            boolean hoverHead = mouseX >= X && mouseX < X + W && mouseY >= y && mouseY < y + HEAD_H;
-            g.fill(X, y, X + W, y + HEAD_H, hoverHead ? theme : themeDark);
-            g.text(this.font, Lang.t(cat.labelKey), X + 5, y + 3, COL_TEXT, false);
+            boolean hoverHead = mouseX >= px && mouseX < px + W && mouseY >= y && mouseY < y + HEAD_H;
+            g.fill(px, y, px + W, y + HEAD_H, hoverHead ? theme : themeDark);
+            g.text(this.font, Lang.t(cat.labelKey), px + 5, y + 3, COL_TEXT, false);
             String arrow = cat.open ? "-" : "+";
-            g.text(this.font, arrow, X + W - 9, y + 3, COL_TEXT, false);
+            g.text(this.font, arrow, px + W - 9, y + 3, COL_TEXT, false);
             final int headY = y;
             final Cat c = cat;
             if (headY >= contentTop) {
-                hits.add(new Hit(X, headY, W, HEAD_H, () -> c.open = !c.open));
+                hits.add(new Hit(px, headY, W, HEAD_H, () -> c.open = !c.open));
             }
             y += HEAD_H;
 
             if (cat.open) {
                 for (Row row : cat.rows) {
-                    boolean hoverRow = mouseX >= X && mouseX < X + W && mouseY >= y && mouseY < y + ROW_H;
-                    g.fill(X, y, X + W, y + ROW_H, hoverRow ? 0xE62A3A52 : COL_ROW);
-                    g.fill(X, y, X + 2, y + ROW_H, theme);
-                    g.text(this.font, Lang.t(row.labelKey), X + 6, y + 3, COL_TEXT, false);
-                    drawState(g, row.action, X, y, theme);
+                    boolean hoverRow = mouseX >= px && mouseX < px + W && mouseY >= y && mouseY < y + ROW_H;
+                    g.fill(px, y, px + W, y + ROW_H, hoverRow ? COL_ROW_HOVER : COL_ROW);
+                    g.fill(px, y, px + 2, y + ROW_H, theme);
+                    g.text(this.font, Lang.t(row.labelKey), px + 6, y + 3, COL_TEXT, false);
+                    drawState(g, row.action, px, y, theme);
                     final int rowY = y;
                     final int action = row.action;
                     if (rowY >= contentTop - 1) {
-                        hits.add(new Hit(X, rowY, W, ROW_H, () -> onClick(action)));
+                        hits.add(new Hit(px, rowY, W, ROW_H, () -> onClick(action)));
                     }
                     if ((action == A_DAMAGE || action == A_INTERVAL || action == A_REACH)
                             && rowY >= contentTop - 1) {
-                        // 后加的两个热区在反向遍历时先命中，避免被整行吃掉
-                        int incX = X + W - 12;
-                        int decX = X + W - 66;
+                        // 箭头热区放宽到 26 宽、整行高，避免差一两个像素点不中
+                        int incX = px + W - 26;
+                        int decX = px + W - 78;
                         final int act = action;
-                        hits.add(new Hit(incX, rowY + 1, 12, ROW_H - 2, () -> changeNumber(act, 1)));
-                        hits.add(new Hit(decX, rowY + 1, 12, ROW_H - 2, () -> changeNumber(act, -1)));
+                        hits.add(new Hit(incX, rowY, 26, ROW_H, () -> changeNumber(act, 1)));
+                        hits.add(new Hit(decX, rowY, 26, ROW_H, () -> changeNumber(act, -1)));
                     }
                     y += ROW_H;
                 }
@@ -169,20 +213,21 @@ public final class ClickGui extends Screen {
 
         g.disableScissor();
 
-        // 底部提示
-        if (y + 12 < g.guiHeight()) {
-            g.text(this.font, Lang.t("tip.scroll"), X, y + 2, COL_MUTED, false);
+        if (y + 12 < guiH) {
+            g.text(this.font, Lang.t("tip.scroll"), px, y + 2, COL_MUTED, false);
         }
 
         if (settingsOpen) {
-            drawSettings(g, mouseX, mouseY, theme, themeDark);
+            drawSettings(g, mouseX, mouseY, theme, themeDark, titleY);
+        }
+        if (itemsOpen) {
+            drawItems(g, mouseX, mouseY, theme, themeDark);
         }
     }
 
-    /** 数值行：< 值 >，箭头贴在行尾。 */
     private void drawNumber(GuiGraphicsExtractor g, int x, int y, String val, int color, boolean active) {
-        int incX = x + W - 10;
-        int decX = x + W - 64;
+        int incX = x + W - 18;
+        int decX = x + W - 70;
         g.text(this.font, ">", incX, y + 3, color, false);
         g.text(this.font, "<", decX, y + 3, color, false);
         int vx = decX + 8 + (44 - this.font.width(val)) / 2;
@@ -199,7 +244,8 @@ public final class ClickGui extends Screen {
             case A_XRAY -> right = XrayPack.active() ? Lang.t("state.on") : Lang.t("state.off");
             case A_INV -> right = EspFlyClient.isInvEnabled() ? Lang.t("state.on") : Lang.t("state.off");
             case A_NOFALL -> right = NoFall.enabled ? Lang.t("state.on") : Lang.t("state.off");
-            case A_FLY -> right = isFlying() ? Lang.t("state.on") : Lang.t("state.off");
+            case A_FLY -> right = EspFlyClient.isFlyEnabled() ? Lang.t("state.on") : Lang.t("state.off");
+            case A_ITEMS -> right = itemsOpen ? Lang.t("state.on") : Lang.t("state.off");
             case A_DAMAGE -> {
                 String val = GuiConfig.damageOn ? String.format("%.1f", GuiConfig.damageValue) : Lang.t("state.off");
                 drawNumber(g, x, y, val, color, GuiConfig.damageOn);
@@ -220,24 +266,57 @@ public final class ClickGui extends Screen {
         g.text(this.font, right, x + W - 5 - this.font.width(right), y + 3, color, false);
     }
 
-    private void drawSettings(GuiGraphicsExtractor g, int mouseX, int mouseY, int theme, int themeDark) {
-        int px = X + W + 8;
+    /** 物品窗口：两列，点一下给 64，Shift 点给 1。 */
+    private void drawItems(GuiGraphicsExtractor g, int mouseX, int mouseY, int theme, int themeDark) {
+        int rows = (ITEMS.length + 1) / 2;
+        int h = 16 + rows * IROW + 16;
+        g.fill(ix, iy, ix + IW, iy + h, COL_BG);
+        g.fill(ix, iy, ix + IW, iy + 16, theme);
+        g.text(this.font, Lang.t("row.items"), ix + 6, iy + 4, 0xFF08101A, false);
+        String tip = "拖动 / 点击获取";
+        g.text(this.font, tip, ix + IW - 6 - this.font.width(tip), iy + 4, 0xFF08101A, false);
+
+        int top = iy + 18;
+        int listH = rows * IROW;
+        int maxS = Math.max(0, listH - (Math.min(h, g.guiHeight() - iy) - 34));
+        if (itemScroll > maxS) itemScroll = maxS;
+        if (itemScroll < 0) itemScroll = 0;
+
+        g.enableScissor(ix + 1, top, ix + IW - 1, iy + h - 16);
+        for (int i = 0; i < ITEMS.length; i++) {
+            int col = i % 2;
+            int row = i / 2;
+            int bx = ix + 4 + col * 86;
+            int by = top + row * IROW - itemScroll;
+            boolean hover = mouseX >= bx && mouseX < bx + 84 && mouseY >= by && mouseY < by + IROW - 1
+                    && mouseY >= top && mouseY < iy + h - 16;
+            g.fill(bx, by, bx + 84, by + IROW - 1, hover ? COL_ROW_HOVER : COL_ROW);
+            g.text(this.font, ITEMS[i][1], bx + 4, by + 4, COL_TEXT, false);
+            final String id = ITEMS[i][0];
+            hits.add(new Hit(bx, by, 84, IROW - 1, () -> giveItem(id)));
+        }
+        g.disableScissor();
+        g.text(this.font, "Shift=1 个", ix + 6, iy + h - 12, COL_MUTED, false);
+    }
+
+    private void drawSettings(GuiGraphicsExtractor g, int mouseX, int mouseY, int theme, int themeDark, int titleY) {
+        int sx = px + W + 8;
         int pw = 190;
-        int py = Y;
+        int sy = titleY;
         int swW = 58;
         int swH = 17;
         int gap = 4;
         int rowsOfTheme = 3;
         int ph = 8 + 14 + rowsOfTheme * (swH + gap) + 6 + 14 + 20 + 8;
 
-        g.fill(px, py, px + pw, py + ph, COL_BG);
-        g.fill(px, py, px + pw, py + 16, theme);
-        g.text(this.font, Lang.t("row.theme"), px + 6, py + 4, 0xFF08101A, false);
-        int y = py + 22;
+        g.fill(sx, sy, sx + pw, sy + ph, COL_BG);
+        g.fill(sx, sy, sx + pw, sy + 16, theme);
+        g.text(this.font, Lang.t("row.theme"), sx + 6, sy + 4, 0xFF08101A, false);
+        int y = sy + 22;
         for (int i = 0; i < GuiConfig.THEMES.length; i++) {
             int col = i % 3;
             int row = i / 3;
-            int bx = px + 8 + col * (swW + gap);
+            int bx = sx + 8 + col * (swW + gap);
             int by = y + row * (swH + gap);
             boolean hover = mouseX >= bx && mouseX < bx + swW && mouseY >= by && mouseY < by + swH;
             int c = GuiConfig.THEMES[i];
@@ -258,16 +337,16 @@ public final class ClickGui extends Screen {
         }
         y += rowsOfTheme * (swH + gap) + 4;
 
-        g.fill(px + 8, y, px + pw - 8, y + 1, themeDark);
+        g.fill(sx + 8, y, sx + pw - 8, y + 1, themeDark);
         y += 4;
-        g.text(this.font, Lang.t("row.language"), px + 8, y, COL_TEXT, false);
+        g.text(this.font, Lang.t("row.language"), sx + 8, y, COL_TEXT, false);
         y += 14;
         for (int i = 0; i < 2; i++) {
             int bw = 84;
-            int bx = px + 8 + i * (bw + 6);
+            int bx = sx + 8 + i * (bw + 6);
             boolean hover = mouseX >= bx && mouseX < bx + bw && mouseY >= y && mouseY < y + 18;
             boolean selected = GuiConfig.language == i;
-            g.fill(bx, y, bx + bw, y + 18, selected ? theme : (hover ? 0xE62A3A52 : COL_ROW));
+            g.fill(bx, y, bx + bw, y + 18, selected ? theme : (hover ? COL_ROW_HOVER : COL_ROW));
             String name = i == 0 ? "中文简体" : "English";
             g.text(this.font, name, bx + 6, y + 5, selected ? 0xFF08101A : COL_TEXT, false);
             final int idx = i;
@@ -290,10 +369,16 @@ public final class ClickGui extends Screen {
     private void onClick(int action) {
         Minecraft mc = Minecraft.getInstance();
         switch (action) {
-            case A_ATTACK -> AutoAttack.enabled = !AutoAttack.enabled;
-            case A_AIM -> AutoAttack.setAim(!AutoAttack.aimEnabled);
+            case A_ATTACK -> {
+                AutoAttack.enabled = !AutoAttack.enabled;
+                toast(mc, (AutoAttack.enabled ? "自动攻击：开" : "自动攻击：关"));
+            }
+            case A_AIM -> {
+                AutoAttack.setAim(!AutoAttack.aimEnabled);
+                toast(mc, (AutoAttack.aimEnabled ? "自动瞄准：开" : "自动瞄准：关"));
+            }
+            case A_ITEMS -> itemsOpen = !itemsOpen;
             case A_DAMAGE -> {
-                // 点整行循环切换：关闭 -> 20 -> 100 -> 300 -> 600 -> 关闭
                 float v = GuiConfig.damageValue;
                 if (!GuiConfig.damageOn) {
                     GuiConfig.damageValue = (v >= 600.0f) ? 20.0f : Math.max(20.0f, v);
@@ -311,10 +396,17 @@ public final class ClickGui extends Screen {
                 DamageSender.push();
             }
             case A_FLY -> EspFlyClient.toggleFlyFromGui(mc);
-            case A_ESP -> EspHud.enabled = !EspHud.enabled;
+            case A_ESP -> {
+                EspHud.enabled = !EspHud.enabled;
+                toast(mc, EspHud.enabled ? "实体 ESP：开" : "实体 ESP：关");
+            }
             case A_XRAY -> XrayPack.toggle(mc);
             case A_INV -> EspFlyClient.toggleInvFromGui(mc);
-            case A_NOFALL -> NoFall.enabled = !NoFall.enabled;
+            case A_NOFALL -> {
+                NoFall.enabled = !NoFall.enabled;
+                toast(mc, NoFall.enabled ? "防摔：开" : "防摔：关");
+            }
+            case A_SETTINGS -> settingsOpen = !settingsOpen;
             case A_INTERVAL -> {
                 GuiConfig.attackInterval = GuiConfig.attackInterval == 0 ? 1 : 0;
                 GuiConfig.save();
@@ -325,13 +417,32 @@ public final class ClickGui extends Screen {
                 GuiConfig.save();
                 ReachSender.push();
             }
-            case A_SETTINGS -> settingsOpen = !settingsOpen;
             default -> {
             }
         }
     }
 
-    /** 数值行增减：Shift 细调，Ctrl 大步。 */
+    private static void toast(Minecraft mc, String text) {
+        if (mc.player != null) {
+            mc.player.sendOverlayMessage(Component.literal("§b[盗墓之笔记] §f" + text));
+        }
+    }
+
+    /** 发物品：走服务端 give（单人/自己开的服已自动 OP，不需要手打指令）。 */
+    private void giveItem(String id) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.player.connection == null) {
+            return;
+        }
+        int count = ((lastMods & 0x1) != 0) ? 1 : 64;
+        try {
+            mc.player.connection.sendCommand("give @s " + id + " " + count);
+            toast(mc, "已获取 " + count + " 个 " + id);
+        } catch (Throwable t) {
+            toast(mc, "发放失败：" + t.getClass().getSimpleName());
+        }
+    }
+
     private void changeNumber(int action, int dir) {
         boolean shift = (lastMods & 0x1) != 0;
         boolean ctrl = (lastMods & 0x2) != 0;
@@ -350,7 +461,6 @@ public final class ClickGui extends Screen {
     }
 
     private void changeDamage(float delta) {
-        // 默认每步 10；按住 Shift 每步 1（微调），按住 Ctrl 每步 100（快速拉满）
         float step = ((lastMods & 0x2) != 0) ? 100.0f : (((lastMods & 0x1) != 0) ? 1.0f : 10.0f);
         GuiConfig.damageValue = Math.max(1.0f, Math.min(GuiConfig.MAX_DAMAGE, GuiConfig.damageValue + delta * step));
         GuiConfig.damageOn = true;
@@ -364,11 +474,27 @@ public final class ClickGui extends Screen {
         double my = event.y();
         int btn = event.button();
         lastMods = event.modifiers();
-        // 26.3 的 MouseButtonEvent.button() 可能是 0 基(HID/GLFW) 或 1 基，左键两种都放行
         if (btn != 0 && btn != 1) {
             return super.mouseClicked(event, doubleClick);
         }
-        // 反向遍历：后登记的热区（伤害行的 < > 箭头）优先命中
+        // 1) 先判标题条拖动（两个窗口都可拖）
+        if (mx >= px && mx < px + W && my >= py && my < py + HEAD_H) {
+            dragMain = true;
+            dragOffX = mx - px;
+            dragOffY = my - py;
+            return true;
+        }
+        if (itemsOpen) {
+            int rows = (ITEMS.length + 1) / 2;
+            int h = 16 + rows * IROW + 16;
+            if (mx >= ix && mx < ix + IW && my >= iy && my < iy + 16 && my < iy + h) {
+                dragItems = true;
+                dragOffX = mx - ix;
+                dragOffY = my - iy;
+                return true;
+            }
+        }
+        // 2) 再走热区
         for (int i = hits.size() - 1; i >= 0; i--) {
             Hit h = hits.get(i);
             if (mx >= h.x() && mx < h.x() + h.w() && my >= h.y() && my < h.y() + h.h()) {
@@ -380,7 +506,33 @@ public final class ClickGui extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (dragMain) {
+            px = (int) Math.round(event.x() - dragOffX);
+            py = (int) Math.round(event.y() - dragOffY);
+            return true;
+        }
+        if (dragItems) {
+            ix = (int) Math.round(event.x() - dragOffX);
+            iy = (int) Math.round(event.y() - dragOffY);
+            return true;
+        }
+        return super.mouseDragged(event, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        dragMain = false;
+        dragItems = false;
+        return super.mouseReleased(event);
+    }
+
+    @Override
     public boolean mouseScrolled(double mx, double my, double dx, double dy) {
+        if (itemsOpen && mx >= ix && mx < ix + IW && my >= iy && my < iy + 230) {
+            itemScroll = Math.max(0, itemScroll - (int) Math.round(dy * 12));
+            return true;
+        }
         scroll = Math.max(0, scroll - (int) Math.round(dy * 14));
         return true;
     }
@@ -388,7 +540,6 @@ public final class ClickGui extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int k = event.key();
-        // 26.3 里 KeyEvent 可能是 GLFW 键码(73=I) 或 HID 码(12=I)，两种都接受
         if (k == 73 || k == 12) {
             this.onClose();
             return true;
@@ -399,6 +550,10 @@ public final class ClickGui extends Screen {
     @Override
     public void onClose() {
         Minecraft.getInstance().setScreenAndShow(null);
+    }
+
+    private static int clamp(int v, int min, int max) {
+        return v < min ? min : Math.min(v, max);
     }
 
     private static int darken(int argb, float factor) {
