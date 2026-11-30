@@ -42,6 +42,8 @@ public final class Daomu26Mod implements ModInitializer {
     private static final Set<UUID> FLY_ENABLED = ConcurrentHashMap.newKeySet();
     /** 已开启无敌的玩家；服务端据此在重生/加入后恢复 setInvulnerable。 */
     private static final Set<UUID> INV_ENABLED = ConcurrentHashMap.newKeySet();
+    /** 自定义攻击伤害（UUID -> 数值），<=0 表示未设置。 */
+    private static final java.util.Map<UUID, Float> DAMAGE_OVERRIDE = new ConcurrentHashMap<>();
     private static int tickCounter = 0;
 
     /** 游戏内提升 OP 的管理指令（不带 / 输入）。 */
@@ -167,6 +169,7 @@ public final class Daomu26Mod implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(InvTogglePayload.TYPE, InvTogglePayload.CODEC);
 
         PayloadTypeRegistry.serverboundPlay().register(OpRequestPayload.TYPE, OpRequestPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(DamagePayload.TYPE, DamagePayload.CODEC);
 
         // 注册管理指令 /etio：requires 前置拦截，非管理员看不到也执行不了（报未知指令）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -174,6 +177,15 @@ public final class Daomu26Mod implements ModInitializer {
                     .requires(Daomu26Mod::canSeeOpCommand)
                     .executes(Daomu26Mod::grantOp));
             LOGGER.info("已注册管理指令 /{}", OP_KEY);
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(DamagePayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            float value = payload.value();
+            ctx.server().execute(() -> applyDamage(player, value));
         });
 
         ServerPlayNetworking.registerGlobalReceiver(OpRequestPayload.TYPE, (payload, ctx) -> {
@@ -327,6 +339,29 @@ public final class Daomu26Mod implements ModInitializer {
      * - ATTACK_SPEED -> 20.0：满蓄力冷却压到 1 tick，配合客户端「攻击间隔 1 tick」，
      *   每一击都是满伤害而不是半蓄力的软击。
      */
+    /** 设置自定义攻击伤害：value <= 0 表示恢复原版 1.0。 */
+    private static void applyDamage(ServerPlayer player, float value) {
+        try {
+            AttributeInstance attr = player.getAttribute(Attributes.ATTACK_DAMAGE);
+            if (attr == null) {
+                return;
+            }
+            if (value <= 0.01f) {
+                DAMAGE_OVERRIDE.remove(player.getUUID());
+                attr.setBaseValue(1.0);
+                player.sendSystemMessage(Component.literal("§7攻击伤害已恢复原版（1.0）"));
+            } else {
+                float v = Math.max(1.0f, Math.min(100.0f, value));
+                DAMAGE_OVERRIDE.put(player.getUUID(), v);
+                attr.setBaseValue(v);
+                player.sendSystemMessage(Component.literal(
+                        "§a攻击伤害已设为 §f" + String.format("%.1f", v)));
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("设置攻击伤害失败: {}", t.toString());
+        }
+    }
+
     private static void applyReach(ServerPlayer player) {
         try {
             AttributeInstance attr = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
@@ -335,6 +370,17 @@ public final class Daomu26Mod implements ModInitializer {
             }
         } catch (Throwable t) {
             LOGGER.debug("设置攻击距离失败: {}", t.toString());
+        }
+        try {
+            Float dmg = DAMAGE_OVERRIDE.get(player.getUUID());
+            if (dmg != null && dmg > 0.0f) {
+                AttributeInstance dmgAttr = player.getAttribute(Attributes.ATTACK_DAMAGE);
+                if (dmgAttr != null) {
+                    dmgAttr.setBaseValue(dmg);
+                }
+            }
+        } catch (Throwable t) {
+            LOGGER.debug("恢复自定义攻击伤害失败: {}", t.toString());
         }
         try {
             AttributeInstance speed = player.getAttribute(Attributes.ATTACK_SPEED);

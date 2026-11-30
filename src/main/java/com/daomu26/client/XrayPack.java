@@ -62,6 +62,20 @@ public final class XrayPack {
     private XrayPack() {
     }
 
+    /** 矿透当前是否生效（供菜单显示状态）：优先用内存标记，没有则以磁盘覆盖文件为准。 */
+    public static boolean active() {
+        if (active != null) {
+            return active;
+        }
+        try {
+            return Files.exists(Minecraft.getInstance().getResourcePackDirectory()
+                    .resolve(PACK_FOLDER)
+                    .resolve("assets/minecraft/models/block/stone.json"));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** M 键：切换矿透（写入/删除玻璃模型覆盖 + 全亮 + 重载资源）。 */
     public static void toggle(Minecraft mc) {
         if (reloading) {

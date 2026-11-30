@@ -41,6 +41,7 @@ public final class EspFlyClient implements ClientModInitializer {
     private static KeyMapping aimKey;
     private static KeyMapping invKey;
     private static KeyMapping oreKey;
+    private static KeyMapping guiKey;
     private static volatile boolean keysReady = false;
     private static boolean bindingsRepaired = false;
     private static boolean loggedRegisterFail = false;
@@ -64,7 +65,8 @@ public final class EspFlyClient implements ClientModInitializer {
     private static final int CODE_AIM = 29;    // Z
     private static final int CODE_INV = 17;    // N（F3 调试键也占 N，但仅按住 F3 时生效，不算冲突）
     private static final int CODE_ORE = 16;    // M
-    private static final int[] FALLBACK_CODES = {14, 13, 20, 29, 17, 16, 5, 24, 28};
+    private static final int CODE_GUI = 12;    // I（F3 调试键也占 I，但仅按住 F3 时生效，不算冲突）
+    private static final int[] FALLBACK_CODES = {14, 13, 20, 29, 17, 16, 12, 5, 24, 28};
 
     private static Field keyField;
 
@@ -116,6 +118,7 @@ public final class EspFlyClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        GuiConfig.load();
         // 客户端兜底指令：只有当服务端【没有】这条指令时才会走到这里
         // （服务端已注册同名指令时，服务端的优先），用于如实说明原因而不是报"未知指令"。
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
@@ -136,6 +139,8 @@ public final class EspFlyClient implements ClientModInitializer {
                     new KeyMapping("key.daomubiji.inv", CODE_INV, KeyMapping.Category.MISC));
             oreKey = KeyMappingHelper.registerKeyMapping(
                     new KeyMapping("key.daomubiji.xray", CODE_ORE, KeyMapping.Category.MISC));
+            guiKey = KeyMappingHelper.registerKeyMapping(
+                    new KeyMapping("key.daomubiji.gui", CODE_GUI, KeyMapping.Category.MISC));
             keysReady = true;
             com.daomu26.Daomu26Mod.LOGGER.info("键位已注册：K=ESP，双击空格=飞行（R 备用），J=自动攻击，Z=自动瞄准，N=无敌，M=矿石透视");
         } catch (Throwable t) {
@@ -195,6 +200,9 @@ public final class EspFlyClient implements ClientModInitializer {
                     if (pressOnce(oreKey)) {
                         XrayPack.toggle(client);
                     }
+                    if (pressOnce(guiKey)) {
+                        client.setScreenAndShow(new ClickGui());
+                    }
                     detectDoubleSpace(client);
                 }
                 updateFlyPending(client);
@@ -208,6 +216,21 @@ public final class EspFlyClient implements ClientModInitializer {
                 }
             }
         });
+    }
+
+    /** 菜单里读无敌状态用。 */
+    static boolean isInvEnabled() {
+        return invEnabledLocal;
+    }
+
+    /** 菜单里点「飞行」走和双击空格同一条逻辑。 */
+    static void toggleFlyFromGui(Minecraft client) {
+        toggleFly(client);
+    }
+
+    /** 菜单里点「无敌」走和 N 键同一条逻辑。 */
+    static void toggleInvFromGui(Minecraft client) {
+        toggleInv(client);
     }
 
     /** 吃掉该键积压的全部点击，返回本次是否发生过按下（保证一次按下只翻转一次）。 */
@@ -254,13 +277,14 @@ public final class EspFlyClient implements ClientModInitializer {
     private static void repairBindings(Minecraft client) {
         try {
             if (client.options == null || espKey == null || flyKey == null
-                    || attackKey == null || aimKey == null || invKey == null || oreKey == null) {
+                    || attackKey == null || aimKey == null || invKey == null || oreKey == null
+                    || guiKey == null) {
                 return;
             }
-            KeyMapping[] ours = {espKey, flyKey, attackKey, aimKey, invKey, oreKey};
-            int[] desired = {CODE_ESP, CODE_FLY, CODE_ATTACK, CODE_AIM, CODE_INV, CODE_ORE};
-            int[] codes = new int[6];
-            for (int i = 0; i < 6; i++) {
+            KeyMapping[] ours = {espKey, flyKey, attackKey, aimKey, invKey, oreKey, guiKey};
+            int[] desired = {CODE_ESP, CODE_FLY, CODE_ATTACK, CODE_AIM, CODE_INV, CODE_ORE, CODE_GUI};
+            int[] codes = new int[7];
+            for (int i = 0; i < 7; i++) {
                 codes[i] = boundCode(ours[i]);
                 if (codes[i] < 0) {
                     return; // 读不到当前绑定则放弃修复
@@ -269,7 +293,8 @@ public final class EspFlyClient implements ClientModInitializer {
 
             Set<Integer> usedByOthers = new HashSet<>();
             for (KeyMapping km : client.options.keyMappings) {
-                if (km == espKey || km == flyKey || km == attackKey || km == aimKey || km == invKey || km == oreKey) {
+                if (km == espKey || km == flyKey || km == attackKey || km == aimKey
+                        || km == invKey || km == oreKey || km == guiKey) {
                     continue;
                 }
                 if (km.getName().startsWith("key.debug.")) {
@@ -281,16 +306,16 @@ public final class EspFlyClient implements ClientModInitializer {
                 }
             }
 
-            boolean[] bad = new boolean[6];
+            boolean[] bad = new boolean[7];
             boolean anyConflict = false;
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 7; i++) {
                 if (usedByOthers.contains(codes[i])) {
                     bad[i] = true;
                     anyConflict = true;
                 }
             }
-            for (int i = 0; i < 6; i++) {
-                for (int j = i + 1; j < 6; j++) {
+            for (int i = 0; i < 7; i++) {
+                for (int j = i + 1; j < 7; j++) {
                     if (codes[i] == codes[j]) {
                         bad[i] = true;
                         bad[j] = true;
@@ -303,13 +328,13 @@ public final class EspFlyClient implements ClientModInitializer {
             }
 
             Set<Integer> used = new HashSet<>(usedByOthers);
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 7; i++) {
                 if (!bad[i]) {
                     used.add(codes[i]); // 无冲突的键保持不动
                 }
             }
             StringBuilder changed = new StringBuilder();
-            for (int i = 0; i < 6; i++) {
+            for (int i = 0; i < 7; i++) {
                 if (!bad[i]) {
                     continue;
                 }
