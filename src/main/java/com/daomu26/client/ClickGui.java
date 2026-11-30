@@ -470,6 +470,10 @@ public final class ClickGui extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (XrayPack.isReloading()) {
+            toast(Minecraft.getInstance(), "资源重载中，稍等一下再点");
+            return true;
+        }
         double mx = event.x();
         double my = event.y();
         int btn = event.button();

@@ -76,6 +76,11 @@ public final class XrayPack {
         }
     }
 
+    /** 资源重载是否在进行中（重载会卡住渲染线程，期间点击会被吞掉，菜单据此给出提示）。 */
+    public static boolean isReloading() {
+        return reloading;
+    }
+
     /** M 键：切换矿透（写入/删除玻璃模型覆盖 + 全亮 + 重载资源）。 */
     public static void toggle(Minecraft mc) {
         if (reloading) {
@@ -141,9 +146,13 @@ public final class XrayPack {
         Path root = mc.getResourcePackDirectory().resolve(PACK_FOLDER);
         Path models = root.resolve("assets/minecraft/models/block");
         Files.createDirectories(models);
-        int format = SharedConstants.RESOURCE_PACK_FORMAT_MAJOR;
+        // 26.3 起 pack_format > 64 必须同时给出 min_format/max_format，否则整包被判无效
+        // （日志：Pack declares support for version newer than 64, but is missing mandatory
+        //  fields min_format and max_format）。这里直接按当前支持的格式范围写全。
+        int format = Math.min(SharedConstants.RESOURCE_PACK_FORMAT_MAJOR, 64);
         write(root.resolve("pack.mcmeta"),
                 "{\n  \"pack\": {\n    \"pack_format\": " + format
+                        + ",\n    \"supported_formats\": [15, " + format + "]"
                         + ",\n    \"description\": \"\\u76d7\\u5893\\u7b14\\u8bb0\\u77ff\\u900f\"\n  }\n}\n");
         return models;
     }
