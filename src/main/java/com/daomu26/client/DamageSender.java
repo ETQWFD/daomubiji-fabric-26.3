@@ -19,6 +19,8 @@ public final class DamageSender {
     public static void push() {
         Minecraft mc = Minecraft.getInstance();
         float v = GuiConfig.damageOn ? GuiConfig.damageValue : 0.0f;
+        // 单机：直接改集成服务端的属性，不需要服务端装模组
+        LocalServerBridge.apply();
         try {
             if (ClientPlayNetworking.canSend(DamagePayload.TYPE)) {
                 ClientPlayNetworking.send(new DamagePayload(v));
@@ -27,6 +29,10 @@ public final class DamageSender {
             }
         } catch (Throwable ignored) {
             // 通道不可用按"服务端没装"处理
+        }
+        if (mc.hasSingleplayerServer()) {
+            warned = false;
+            return; // 单机已由集成服务端直接生效
         }
         if (!warned && mc.player != null) {
             warned = true;

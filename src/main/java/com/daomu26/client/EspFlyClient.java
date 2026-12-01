@@ -220,6 +220,10 @@ public final class EspFlyClient implements ClientModInitializer {
                 AutoAttack.aimTick(client);
                 AutoAttack.tick(client);
                 NoFall.tick(client);
+                // 每 100 tick 补写一次单机属性（重生/换维度后属性会回到默认）
+                if (client.player != null && client.player.tickCount % 100 == 0) {
+                    LocalServerBridge.apply();
+                }
             } catch (Throwable t) {
                 if (!loggedTickError) {
                     loggedTickError = true;

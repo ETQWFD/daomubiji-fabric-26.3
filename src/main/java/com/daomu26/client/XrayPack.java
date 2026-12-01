@@ -50,7 +50,18 @@ public final class XrayPack {
             "polished_tuff", "tuff_bricks", "chiseled_tuff", "chiseled_deepslate",
             "polished_blackstone", "polished_blackstone_bricks",
             "cracked_polished_blackstone_bricks", "chiseled_polished_blackstone",
-            "gilded_blackstone"
+            "gilded_blackstone",
+            // 沙漠/海滩/地表常见方块：以前只覆盖石头，站在沙子上开矿透会“看起来没反应”
+            "sand", "red_sand", "suspicious_sand",
+            "sandstone", "chiseled_sandstone", "cut_sandstone", "smooth_sandstone",
+            "red_sandstone", "chiseled_red_sandstone", "cut_red_sandstone", "smooth_red_sandstone",
+            "gravel", "suspicious_gravel",
+            "dirt", "coarse_dirt", "rooted_dirt", "grass_block", "podzol", "mycelium",
+            "mud", "packed_mud", "clay",
+            "soul_sand", "soul_soil", "moss_block",
+            "snow_block", "ice", "packed_ice", "blue_ice",
+            "terracotta", "red_terracotta", "orange_terracotta", "yellow_terracotta",
+            "brown_terracotta", "white_terracotta", "light_gray_terracotta"
     };
 
     /** 当前矿透是否开启：以磁盘上是否存在覆盖文件为准（重启后状态不丢）。 */

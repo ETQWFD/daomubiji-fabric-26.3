@@ -9,6 +9,8 @@ public final class ReachSender {
     }
 
     public static void push() {
+        // 单机：直接改集成服务端的 ENTITY_INTERACTION_RANGE
+        LocalServerBridge.apply();
         try {
             if (ClientPlayNetworking.canSend(ReachPayload.TYPE)) {
                 ClientPlayNetworking.send(new ReachPayload(GuiConfig.attackReach));
