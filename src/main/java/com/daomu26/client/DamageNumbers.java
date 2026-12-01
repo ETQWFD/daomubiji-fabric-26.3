@@ -75,6 +75,10 @@ public final class DamageNumbers {
                 }
             }
             LAST_HEALTH.keySet().retainAll(seen);
+            // 长时间挂机/穿过大量区块后，避免历史表无限膨胀（越玩越卡的主因之一）
+            if (LAST_HEALTH.size() > 256) {
+                LAST_HEALTH.clear();
+            }
             Iterator<Entry> it = ENTRIES.iterator();
             while (it.hasNext()) {
                 Entry en = it.next();
@@ -86,6 +90,13 @@ public final class DamageNumbers {
         } catch (Throwable t) {
             LAST_HEALTH.clear();
             ENTRIES.clear();
+        }
+    }
+
+    /** 服务端点名的伤害（玩家之间互打也能显示）。 */
+    public static void spawnExternal(net.minecraft.world.entity.Entity e, float amount) {
+        if (e instanceof LivingEntity le) {
+            spawn(le, amount);
         }
     }
 

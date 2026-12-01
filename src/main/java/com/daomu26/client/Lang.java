@@ -38,6 +38,14 @@ public final class Lang {
         en("cat.item", "Items");
         zh("row.items", "物品库");
         en("row.items", "Item Panel");
+        zh("cat.custom", "自定义");
+        en("cat.custom", "Custom");
+        zh("row.packs", "材质包");
+        en("row.packs", "Resource Packs");
+        zh("row.nbt", "导入 NBT");
+        en("row.nbt", "Import NBT");
+        zh("row.perf", "FPS/CPU 面板");
+        en("row.perf", "FPS/CPU Panel");
         zh("row.damage", "攻击伤害");
         en("row.damage", "Attack Damage");
         zh("row.fly", "飞行");

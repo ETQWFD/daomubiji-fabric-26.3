@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -23,6 +24,10 @@ import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Abilities;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -171,6 +176,65 @@ public final class Daomu26Mod implements ModInitializer {
         }
     }
 
+    /** 本模组版本号（握手/状态条显示用）。 */
+    public static String modVersion() {
+        return FabricLoader.getInstance().getModContainer(MOD_ID)
+                .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                .orElse("unknown");
+    }
+
+    /** 免命令发 NBT 物品：把客户端解析好的 CompoundTag 还原成 ItemStack 塞背包。 */
+    private static void giveStackDirect(ServerPlayer player, net.minecraft.nbt.CompoundTag tag) {
+        try {
+            if (tag == null) {
+                return;
+            }
+            ItemStack stack = ItemStack.CODEC
+                    .parse(net.minecraft.nbt.NbtOps.INSTANCE, tag)
+                    .result().orElse(ItemStack.EMPTY);
+            if (stack.isEmpty()) {
+                player.sendSystemMessage(Component.literal("§cNBT 物品解析失败"));
+                return;
+            }
+            if (!player.getInventory().add(stack)) {
+                player.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(
+                        player.level(), player.getX(), player.getY(), player.getZ(), stack));
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("NBT 物品发放失败: {}", t.toString());
+        }
+    }
+
+    /** 免命令发物品：直接构造 ItemStack 塞背包（满了就掉落），全程不碰指令权限。 */
+    private static void giveItemDirect(ServerPlayer player, String itemId, int count) {
+        try {
+            if (count <= 0) {
+                return;
+            }
+            Identifier id = Identifier.tryParse(itemId);
+            if (id == null) {
+                return;
+            }
+            Item item = BuiltInRegistries.ITEM.getValue(id);
+            if (item == null || item == net.minecraft.world.item.Items.AIR) {
+                player.sendSystemMessage(Component.literal("§c未知物品: " + itemId));
+                return;
+            }
+            int remaining = Math.min(count, 64);
+            while (remaining > 0) {
+                int stackSize = Math.min(remaining, item.getDefaultMaxStackSize());
+                ItemStack stack = new ItemStack(item, stackSize);
+                if (!player.getInventory().add(stack)) {
+                    player.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(
+                            player.level(), player.getX(), player.getY(), player.getZ(), stack));
+                }
+                remaining -= stackSize;
+            }
+        } catch (Throwable t) {
+            LOGGER.warn("免命令发物品失败: {}", t.toString());
+        }
+    }
+
     @Override
     public void onInitialize() {
         PayloadTypeRegistry.serverboundPlay().register(FlyTogglePayload.TYPE, FlyTogglePayload.CODEC);
@@ -179,6 +243,10 @@ public final class Daomu26Mod implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(OpRequestPayload.TYPE, OpRequestPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(DamagePayload.TYPE, DamagePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ReachPayload.TYPE, ReachPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GiveItemPayload.TYPE, GiveItemPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GiveStackPayload.TYPE, GiveStackPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(HelloPayload.TYPE, HelloPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(DamagePopupPayload.TYPE, DamagePopupPayload.CODEC);
 
         // 注册管理指令 /etio：requires 前置拦截，非管理员看不到也执行不了（报未知指令）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -214,6 +282,32 @@ public final class Daomu26Mod implements ModInitializer {
             ctx.server().execute(() -> applyOp(player));
         });
 
+        ServerPlayNetworking.registerGlobalReceiver(GiveItemPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            ctx.server().execute(() -> giveItemDirect(player, payload.itemId(), payload.count()));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(GiveStackPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            ctx.server().execute(() -> giveStackDirect(player, payload.tag()));
+        });
+
+        // 进服握手：把服务端版本告诉客户端（客户端据此显示“服务端 vX / 纯客户端”）
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            try {
+                ServerPlayNetworking.send(handler.player,
+                        new HelloPayload(modVersion()));
+            } catch (Throwable t) {
+                LOGGER.warn("发送握手失败: {}", t.toString());
+            }
+        });
+
         ServerPlayNetworking.registerGlobalReceiver(FlyTogglePayload.TYPE, (payload, ctx) -> {
             ServerPlayer player = ctx.player();
             if (player == null) {
@@ -235,6 +329,26 @@ public final class Daomu26Mod implements ModInitializer {
 
         // 无敌兜底（双保险）：无论伤害来源是什么（摔落/溺水/爆炸/虚空/箭……），
         // 只要玩家在无敌名单里就直接取消；最后一道：即使漏过也不允许死亡。
+        // 伤害飘字广播：任何生物（含玩家）受到伤害，把这一击的真实数值发给周围 64 格内的客户端
+        ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
+            try {
+                if (damageTaken <= 0.0f || entity.level().isClientSide()) {
+                    return;
+                }
+                MinecraftServer srv = entity.level().getServer();
+                if (srv == null) {
+                    return;
+                }
+                DamagePopupPayload payload = new DamagePopupPayload(entity.getId(), damageTaken);
+                for (ServerPlayer p : srv.getPlayerList().getPlayers()) {
+                    if (p.distanceToSqr(entity) <= 64.0 * 64.0) {
+                        ServerPlayNetworking.send(p, payload);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer sp && INV_ENABLED.contains(sp.getUUID())));
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->

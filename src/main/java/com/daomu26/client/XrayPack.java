@@ -118,6 +118,11 @@ public final class XrayPack {
                 }
             }
             active = turningOn;
+            try {
+                mc.getResourcePackRepository().reload();
+            } catch (Throwable ignored) {
+            }
+            syncSelection(mc);
             applyFullbright(mc, turningOn);
 
             mc.player.sendOverlayMessage(Component.literal(
@@ -152,6 +157,49 @@ public final class XrayPack {
         }
     }
 
+    /** 把当前 pack 选中状态写回 options.txt，重启后仍然生效（不再需要开关一次）。 */
+    public static void syncSelection(Minecraft mc) {
+        try {
+            boolean want = active != null && active;
+            // 直接改 options.resourcePacks 列表：PackRepository.addPack 在刚写完文件时
+            // 常常返回 false（包还没被扫描到），这就是"重启后矿透失效、要手动开关一次"的根因。
+            java.util.List<String> list = new java.util.ArrayList<>(mc.options.resourcePacks);
+            if (want) {
+                if (!list.contains(PACK_ID)) {
+                    list.add(PACK_ID);
+                }
+            } else {
+                list.remove(PACK_ID);
+            }
+            mc.options.resourcePacks = list;
+            mc.options.save();
+        } catch (Throwable t) {
+            com.daomu26.Daomu26Mod.LOGGER.warn("同步矿透资源包选择失败: {}", t.toString());
+        }
+    }
+
+    /** 游戏启动时调用：磁盘上还有覆盖文件就保证资源包被选中（避免重启后失效）。 */
+    public static void syncOnStartup(Minecraft mc) {
+        try {
+            Path stone = mc.getResourcePackDirectory()
+                    .resolve(PACK_FOLDER).resolve("assets/minecraft/models/block/stone.json");
+            if (!Files.exists(stone)) {
+                active = false;
+                syncSelection(mc);
+                return;
+            }
+            active = true;
+            // 覆盖文件可能存在但列表是旧版本写的：补写一遍，保证沙/土/草方块也在
+            Path models = ensurePack(mc);
+            for (String name : STONE_MODELS) {
+                write(models.resolve(name + ".json"), GLASS_MODEL);
+            }
+            syncSelection(mc);
+        } catch (Throwable t) {
+            com.daomu26.Daomu26Mod.LOGGER.warn("矿透启动同步失败: {}", t.toString());
+        }
+    }
+
     /** 确保资源包骨架存在（pack.mcmeta + 目录），返回模型目录。 */
     private static Path ensurePack(Minecraft mc) throws Exception {
         Path root = mc.getResourcePackDirectory().resolve(PACK_FOLDER);
@@ -160,10 +208,13 @@ public final class XrayPack {
         // 26.3 起 pack_format > 64 必须同时给出 min_format/max_format，否则整包被判无效
         // （日志：Pack declares support for version newer than 64, but is missing mandatory
         //  fields min_format and max_format）。这里直接按当前支持的格式范围写全。
-        int format = Math.min(SharedConstants.RESOURCE_PACK_FORMAT_MAJOR, 64);
+        int format = SharedConstants.RESOURCE_PACK_FORMAT_MAJOR;
+        // 26.3：pack_format > 64 时必须给 min_format/max_format，否则整包被判无效、
+        // 无法被 addPack 选中（表现为“重启后矿透失效，要手动开关一次”）。
         write(root.resolve("pack.mcmeta"),
                 "{\n  \"pack\": {\n    \"pack_format\": " + format
-                        + ",\n    \"supported_formats\": [15, " + format + "]"
+                        + ",\n    \"min_format\": " + format
+                        + ",\n    \"max_format\": " + format
                         + ",\n    \"description\": \"\\u76d7\\u5893\\u7b14\\u8bb0\\u77ff\\u900f\"\n  }\n}\n");
         return models;
     }

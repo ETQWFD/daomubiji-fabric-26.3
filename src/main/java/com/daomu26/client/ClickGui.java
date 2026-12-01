@@ -1,6 +1,11 @@
 package com.daomu26.client;
 
 import net.minecraft.client.Minecraft;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -44,6 +49,17 @@ public final class ClickGui extends Screen {
     private int scroll = 0;
     private int itemScroll = 0;
     private int lastMods = 0;
+    // 第三窗口：材质包 / 导入 NBT
+    private static final int AWW = 210;
+    private static final int AWROW = 13;
+    private boolean auxOpen = false;
+    private int auxMode = 0; // 1=材质包 2=NBT
+    private int ax = 360;
+    private int ay = 8;
+    private int auxScroll = 0;
+    private boolean dragAux = false;
+    private boolean dragPerf = false;
+    private final List<String[]> auxRows = new ArrayList<>();
 
     private boolean dragMain = false;
     private boolean dragItems = false;
@@ -62,6 +78,9 @@ public final class ClickGui extends Screen {
     private static final int A_INTERVAL = 9;
     private static final int A_REACH = 10;
     private static final int A_ITEMS = 11;
+    private static final int A_PACKS = 12;
+    private static final int A_NBT = 13;
+    private static final int A_PERF = 14;
 
     /** 物品库里可一键发放的物品：id + 中文名。 */
     private static final String[][] ITEMS = {
@@ -121,7 +140,11 @@ public final class ClickGui extends Screen {
                 new Row("row.nofall", A_NOFALL)));
         cats.add(new Cat("cat.item",
                 new Row("row.items", A_ITEMS)));
+        cats.add(new Cat("cat.custom",
+                new Row("row.packs", A_PACKS),
+                new Row("row.nbt", A_NBT)));
         cats.add(new Cat("cat.settings",
+                new Row("row.perf", A_PERF),
                 new Row("row.theme", A_SETTINGS),
                 new Row("row.language", A_SETTINGS)));
     }
@@ -222,6 +245,9 @@ public final class ClickGui extends Screen {
         }
         if (itemsOpen) {
             drawItems(g, mouseX, mouseY, theme, themeDark);
+        }
+        if (auxOpen) {
+            drawAux(g, mouseX, mouseY, theme, themeDark);
         }
     }
 
@@ -378,6 +404,20 @@ public final class ClickGui extends Screen {
                 toast(mc, (AutoAttack.aimEnabled ? "自动瞄准：开" : "自动瞄准：关"));
             }
             case A_ITEMS -> itemsOpen = !itemsOpen;
+            case A_PERF -> {
+                PerfHud.enabled = !PerfHud.enabled;
+                toast(mc, PerfHud.enabled ? "FPS/CPU 面板：显示" : "FPS/CPU 面板：隐藏");
+            }
+            case A_PACKS -> {
+                auxMode = 1;
+                refreshAux();
+                auxOpen = true;
+            }
+            case A_NBT -> {
+                auxMode = 2;
+                refreshAux();
+                auxOpen = true;
+            }
             case A_DAMAGE -> {
                 float v = GuiConfig.damageValue;
                 if (!GuiConfig.damageOn) {
@@ -408,8 +448,11 @@ public final class ClickGui extends Screen {
             }
             case A_SETTINGS -> settingsOpen = !settingsOpen;
             case A_INTERVAL -> {
-                GuiConfig.attackInterval = GuiConfig.attackInterval == 0 ? 1 : 0;
+                int v = GuiConfig.attackInterval;
+                GuiConfig.attackInterval = (v <= 0) ? 1 : (v == 1 ? 2 : (v == 2 ? 3 : (v == 3 ? 5 : 0)));
                 GuiConfig.save();
+                toast(mc, "攻击间隔：" + (GuiConfig.attackInterval == 0
+                        ? "瞬间" : (GuiConfig.attackInterval + " tick")));
             }
             case A_REACH -> {
                 float r = GuiConfig.attackReach;
@@ -428,16 +471,132 @@ public final class ClickGui extends Screen {
         }
     }
 
-    /** 发物品：走服务端 give（单人/自己开的服已自动 OP，不需要手打指令）。 */
+    /** 扫描材质包目录 / NBT 目录，填充第三窗口。 */
+    private void refreshAux() {
+        auxRows.clear();
+        auxScroll = 0;
+        Minecraft mc = Minecraft.getInstance();
+        try {
+            if (auxMode == 1) {
+                Path dir = mc.getResourcePackDirectory();
+                Files.createDirectories(dir);
+                var repo = mc.getResourcePackRepository();
+                repo.reload();
+                var selected = repo.getSelectedIds();
+                try (Stream<Path> list = Files.list(dir)) {
+                    for (Path p : list.sorted().toList()) {
+                        String name = p.getFileName().toString();
+                        String id;
+                        if (Files.isDirectory(p)) {
+                            id = "file/" + name;
+                        } else if (name.toLowerCase().endsWith(".zip")) {
+                            id = "file/" + name.substring(0, name.length() - 4);
+                        } else {
+                            continue;
+                        }
+                        auxRows.add(new String[]{id, name,
+                                selected.contains(id) ? "已启用" : "未启用"});
+                    }
+                }
+            } else if (auxMode == 2) {
+                Path dir = FabricLoader.getInstance().getConfigDir().resolve("daomubiji-nbt");
+                Files.createDirectories(dir);
+                try (Stream<Path> list = Files.list(dir)) {
+                    for (Path p : list.sorted().toList()) {
+                        String name = p.getFileName().toString().toLowerCase();
+                        if (name.endsWith(".snbt") || name.endsWith(".nbt") || name.endsWith(".txt")) {
+                            auxRows.add(new String[]{p.toString(), p.getFileName().toString(), "点击导入"});
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // 目录不可读时留空列表
+        }
+    }
+
+    /** 第三窗口点击：材质包=启用/关闭；NBT=解析并发放。 */
+    private void clickAux(int index) {
+        Minecraft mc = Minecraft.getInstance();
+        if (index < 0 || index >= auxRows.size()) {
+            return;
+        }
+        String[] entry = auxRows.get(index);
+        if (auxMode == 1) {
+            try {
+                var repo = mc.getResourcePackRepository();
+                repo.reload();
+                boolean on = repo.getSelectedIds().contains(entry[0]);
+                if (on) {
+                    repo.removePack(entry[0]);
+                } else if (!repo.addPack(entry[0])) {
+                    toast(mc, "这个材质包无法启用（格式不支持？）");
+                    return;
+                }
+                mc.reloadResourcePacks();
+                toast(mc, (on ? "已关闭材质包：" : "已启用材质包：") + entry[1]);
+                refreshAux();
+            } catch (Throwable t) {
+                toast(mc, "材质包切换失败：" + t.getClass().getSimpleName());
+            }
+        } else if (auxMode == 2) {
+            try {
+                String text = Files.readString(Path.of(entry[0]));
+                var tag = TagParser.parseCompoundFully(text.trim());
+                if (ItemGiver.giveStack(tag)) {
+                    toast(mc, "已导入 NBT 物品：" + entry[1]);
+                }
+            } catch (Throwable t) {
+                toast(mc, "NBT 解析失败：" + t.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private void drawAux(GuiGraphicsExtractor g, int mouseX, int mouseY, int theme, int themeDark) {
+        int shown = Math.min(auxRows.size(), 12);
+        int h = 16 + Math.max(shown, 1) * AWROW + 12;
+        g.fill(ax, ay, ax + AWW, ay + h, COL_BG);
+        g.fill(ax, ay, ax + AWW, ay + 16, themeDark);
+        g.text(this.font, Component.literal(auxMode == 1 ? "材质包" : "导入 NBT"),
+                ax + 6, ay + 4, COL_TEXT, false);
+        g.text(this.font, Component.literal(auxMode == 1 ? "点击 启用/关闭" : "点击 发放到背包"),
+                ax + 74, ay + 4, COL_MUTED, false);
+        int y = ay + 18;
+        for (int i = auxScroll; i < auxRows.size() && i < auxScroll + 12; i++) {
+            String[] e = auxRows.get(i);
+            boolean hover = mouseX >= ax + 2 && mouseX < ax + AWW - 2
+                    && mouseY >= y && mouseY < y + AWROW - 1;
+            g.fill(ax + 2, y, ax + AWW - 2, y + AWROW - 1, hover ? COL_ROW_HOVER : COL_ROW);
+            String label = e[1];
+            if (this.font.width(label) > AWW - 74) {
+                label = this.font.plainSubstrByWidth(label, AWW - 80) + "…";
+            }
+            g.text(this.font, Component.literal(label), ax + 6, y + 2, COL_TEXT, false);
+            g.text(this.font, Component.literal(e[2]),
+                    ax + AWW - 8 - this.font.width(e[2]), y + 2, COL_MUTED, false);
+            final int idx = i;
+            hits.add(new Hit(ax + 2, y, AWW - 4, AWROW - 1, () -> clickAux(idx)));
+            y += AWROW;
+        }
+        if (auxRows.isEmpty()) {
+            g.text(this.font, Component.literal(auxMode == 1
+                            ? "resourcepacks 里还没有材质包"
+                            : "把 .snbt 放进 config/daomubiji-nbt"),
+                    ax + 6, ay + 22, COL_MUTED, false);
+        }
+    }
+
+    /** 发物品：不走指令，直接由服务端/集成服务端塞背包（无 OP 也能用）。 */
     private void giveItem(String id) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.player.connection == null) {
+        if (mc.player == null) {
             return;
         }
         int count = ((lastMods & 0x1) != 0) ? 1 : 64;
         try {
-            mc.player.connection.sendCommand("give @s " + id + " " + count);
-            toast(mc, "已获取 " + count + " 个 " + id);
+            if (ItemGiver.give(id, count)) {
+                toast(mc, "已放入背包：" + count + " 个");
+            }
         } catch (Throwable t) {
             toast(mc, "发放失败：" + t.getClass().getSimpleName());
         }
@@ -488,6 +647,18 @@ public final class ClickGui extends Screen {
             dragOffY = my - py;
             return true;
         }
+        if (PerfHud.enabled && PerfHud.hit(mx, my, this.width)) {
+            dragPerf = true;
+            dragOffX = mx - PerfHud.screenX(this.width);
+            dragOffY = my - PerfHud.y;
+            return true;
+        }
+        if (auxOpen && mx >= ax && mx < ax + AWW && my >= ay && my < ay + 16) {
+            dragAux = true;
+            dragOffX = mx - ax;
+            dragOffY = my - ay;
+            return true;
+        }
         if (itemsOpen) {
             int rows = (ITEMS.length + 1) / 2;
             int h = 16 + rows * IROW + 16;
@@ -521,6 +692,16 @@ public final class ClickGui extends Screen {
             iy = (int) Math.round(event.y() - dragOffY);
             return true;
         }
+        if (dragAux) {
+            ax = (int) Math.round(event.x() - dragOffX);
+            ay = (int) Math.round(event.y() - dragOffY);
+            return true;
+        }
+        if (dragPerf) {
+            PerfHud.x = (int) Math.round(event.x() - dragOffX);
+            PerfHud.y = (int) Math.round(event.y() - dragOffY);
+            return true;
+        }
         return super.mouseDragged(event, dx, dy);
     }
 
@@ -528,11 +709,18 @@ public final class ClickGui extends Screen {
     public boolean mouseReleased(MouseButtonEvent event) {
         dragMain = false;
         dragItems = false;
+        dragAux = false;
+        dragPerf = false;
         return super.mouseReleased(event);
     }
 
     @Override
     public boolean mouseScrolled(double mx, double my, double dx, double dy) {
+        if (auxOpen && mx >= ax && mx < ax + AWW && my >= ay && my < ay + 230) {
+            auxScroll = Math.max(0, Math.min(Math.max(0, auxRows.size() - 12),
+                    auxScroll - (int) Math.round(dy * 3)));
+            return true;
+        }
         if (itemsOpen && mx >= ix && mx < ix + IW && my >= iy && my < iy + 230) {
             itemScroll = Math.max(0, itemScroll - (int) Math.round(dy * 12));
             return true;

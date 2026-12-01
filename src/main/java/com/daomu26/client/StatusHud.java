@@ -52,10 +52,15 @@ public final class StatusHud {
             sb.append("矿透  ");
             any = true;
         }
-        if (!any) {
+        // 即使一个功能都没开，也要能一眼看到服务端有没有装本模组
+        if (!any && "仅客户端".equals(ServerProbe.label())) {
+            String only = "盗墓之笔记 · " + ServerProbe.label();
+            int w0 = mc.font.width(only) + 8;
+            g.fill(4, 4, 4 + w0, 18, COL_BG);
+            g.text(mc.font, Component.literal(only), 8, 7, COL_OFF, false);
             return;
         }
-        String text = "盗墓之笔记 · " + sb.toString().trim();
+        String text = "盗墓之笔记 · " + sb.toString().trim() + " · " + ServerProbe.label();
         int w = mc.font.width(text) + 8;
         g.fill(4, 4, 4 + w, 18, COL_BG);
         g.text(mc.font, Component.literal(text), 8, 7, COL_ON, false);

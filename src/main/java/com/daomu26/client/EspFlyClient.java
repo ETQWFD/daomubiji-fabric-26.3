@@ -154,9 +154,27 @@ public final class EspFlyClient implements ClientModInitializer {
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "esp"), EspHud::render);
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "dmg"), DamageNumbers::render);
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "status"), StatusHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "perf"), PerfHud::render);
         } catch (Throwable t) {
             com.daomu26.Daomu26Mod.LOGGER.warn("ESP HUD 注册失败（键位仍可用）: {}", t.toString());
         }
+
+        // 服务端版本握手：收到 HelloPayload 说明这台服务端装了本模组
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+                com.daomu26.HelloPayload.TYPE, (payload, ctx) -> ServerProbe.hello(payload.version()));
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
+                com.daomu26.DamagePopupPayload.TYPE, (payload, ctx) -> {
+                    var mc0 = net.minecraft.client.Minecraft.getInstance();
+                    if (mc0.level == null) {
+                        return;
+                    }
+                    var e = mc0.level.getEntity(payload.entityId());
+                    if (e != null) {
+                        DamageNumbers.spawnExternal(e, payload.amount());
+                    }
+                });
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
+                (handler, client) -> ServerProbe.reset());
 
         // 进服就把菜单里存着的伤害/距离重新推给服务端，
         // 否则重进世界后服务端还是默认值，看起来就像"勾了没用"。
@@ -220,6 +238,25 @@ public final class EspFlyClient implements ClientModInitializer {
                 AutoAttack.aimTick(client);
                 AutoAttack.tick(client);
                 NoFall.tick(client);
+                if (!xrayBootDone && client.player != null && client.player.tickCount > 20) {
+                    xrayBootDone = true;
+                    try {
+                        if (XrayPack.active()) {
+                            XrayPack.syncSelection(client);
+                            client.reloadResourcePacks();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                // 矿透全亮：客户端夜视（gamma 在 26.3 会被钳到 1.0，只有夜视才能真正透光）
+                if (client.player != null && XrayPack.active() && client.player.tickCount % 100 == 0) {
+                    try {
+                        client.player.addEffect(new net.minecraft.world.effect.MobEffectInstance(
+                                net.minecraft.world.effect.MobEffects.NIGHT_VISION,
+                                20 * 400, 0, false, false, false));
+                    } catch (Throwable ignored) {
+                    }
+                }
                 // 每 100 tick 补写一次单机属性（重生/换维度后属性会回到默认）
                 if (client.player != null && client.player.tickCount % 100 == 0) {
                     LocalServerBridge.apply();
@@ -236,6 +273,8 @@ public final class EspFlyClient implements ClientModInitializer {
     /** 菜单里读无敌状态用。 */
     /** 飞行开关（不代表正在空中飞，落地也会保持开启）。 */
     static volatile boolean flyEnabledLocal = false;
+    /** 启动后只做一次矿透资源包的“选中 + 重载”，避免重启后要手动开关一次。 */
+    private static boolean xrayBootDone = false;
 
     static boolean isFlyEnabled() {
         return flyEnabledLocal;
@@ -448,6 +487,10 @@ public final class EspFlyClient implements ClientModInitializer {
         boolean want = !invEnabledLocal;
         invEnabledLocal = want;
         NoFall.enabled = want; // 两种模式都开客户端防摔兜底
+        // 单机：直接改集成服务端的 invulnerable，不用指令、不用 OP、也不用网络包
+        if (client.hasSingleplayerServer()) {
+            LocalServerBridge.setInvulnerable(want);
+        }
         if (ClientPlayNetworking.canSend(InvTogglePayload.TYPE)) {
             ClientPlayNetworking.send(new InvTogglePayload(want));
             client.player.sendOverlayMessage(Component.literal(

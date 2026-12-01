@@ -75,6 +75,100 @@ public final class LocalServerBridge {
         });
     }
 
+    /** 单机免命令发物品：在集成服务端线程直接塞背包，满了就掉在脚下。 */
+    public static void give(String itemId, int count) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.hasSingleplayerServer()) {
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            try {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp == null) {
+                    return;
+                }
+                var id = net.minecraft.resources.Identifier.tryParse(itemId);
+                if (id == null) {
+                    return;
+                }
+                var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(id);
+                if (item == null || item == net.minecraft.world.item.Items.AIR) {
+                    return;
+                }
+                int left = Math.min(count, 64);
+                while (left > 0) {
+                    int size = Math.min(left, item.getDefaultMaxStackSize());
+                    var stack = new net.minecraft.world.item.ItemStack(item, size);
+                    if (!sp.getInventory().add(stack)) {
+                        sp.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(
+                                sp.level(), sp.getX(), sp.getY(), sp.getZ(), stack));
+                    }
+                    left -= size;
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /** 单机直接改无敌（不依赖指令/权限）。 */
+    public static void setInvulnerable(boolean inv) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.hasSingleplayerServer()) {
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            try {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp != null) {
+                    sp.setPermanentlyInvulnerable(inv);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /** 单机免命令发放 NBT 物品（自定义名字/附魔/属性）。 */
+    public static void giveStack(net.minecraft.nbt.CompoundTag tag) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.hasSingleplayerServer()) {
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            try {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp == null) {
+                    return;
+                }
+                var stack = net.minecraft.world.item.ItemStack.CODEC
+                        .parse(net.minecraft.nbt.NbtOps.INSTANCE, tag).result()
+                        .orElse(net.minecraft.world.item.ItemStack.EMPTY);
+                if (stack.isEmpty()) {
+                    return;
+                }
+                if (!sp.getInventory().add(stack)) {
+                    sp.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(
+                            sp.level(), sp.getX(), sp.getY(), sp.getZ(), stack));
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     /** 26.3 服务端判定是「属性值 + 3.0 格」，所以这里减 3。 */
     private static double reachValue() {
         return Math.max(3.0, GuiConfig.attackReach - 3.0);
