@@ -1,23 +1,61 @@
-# 盗墓笔记 · Minecraft 26.3 Fabric 模组
+# 盗墓之笔记 · Minecraft 26.3 Fabric 模组
 
-面向 **Minecraft 26.3 + Fabric Loader 0.16.0+ + Java 25** 的客户端/服务端双端模组，
-提供实体 ESP、矿透、飞行、自动攻击、自动瞄准、无敌，以及一条服务端管理指令。
+面向 **Minecraft 26.3 + Fabric Loader 0.16.0+ + Java 25** 的客户端 / 服务端双端模组。
+按 `I` 打开可视化菜单，战斗、移动、视觉、保护、物品、自定义全部收在一个可拖动的窗口里；
+ESP、矿透、飞行、自动攻击、自动瞄准、无敌、伤害飘字都可以在菜单里点开关，也保留原快捷键。
 
-> ⚠️ 请先读 [使用边界](#使用边界必读) 一节再决定要不要在多人服务器上使用。
+<p>
+<img alt="version" src="https://img.shields.io/badge/version-1.69.0--26.3-2ea44f">
+<img alt="minecraft" src="https://img.shields.io/badge/Minecraft-26.3-62b47a">
+<img alt="fabric" src="https://img.shields.io/badge/Fabric-0.16.0%2B-dbb06c">
+<img alt="java" src="https://img.shields.io/badge/Java-25-e76f00">
+<img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+</p>
+
+> ⚠️ 请先读 [使用边界](#使用边界必读) 一节，再决定要不要在多人服务器上使用。
 
 ---
 
-## 功能与按键
+## 演示
 
-| 按键 | 功能 | 说明 |
+完整演示 1 分 46 秒，带逐项操作字幕。点下面的封面即可播放：
+
+<p align="center">
+  <a href="docs/demo.mp4"><img src="docs/demo-poster.jpg" width="760" alt="点击播放：盗墓之笔记 26.3 Fabric 完整演示"></a>
+</p>
+
+不想点开也行，下面这段 10 秒动图直接循环播放——自动攻击命中飘字、实体 ESP 名字与血条、飞行：
+
+<p align="center">
+  <img src="docs/preview.gif" width="640" alt="功能预览动图">
+</p>
+
+视频文件本身也在仓库里：[`docs/demo.mp4`](docs/demo.mp4)（854×480，H.264 + AAC，13.8 MB），并随每次 Release 一起附上。
+
+## 下载
+
+到 [Releases](https://github.com/ETQWFD/daomubiji-fabric-26.3/releases) 下载 `daomubiji-1.69.0-26.3.jar`，
+和 `fabric-api`（26.3 对应版本）一起丢进 `.minecraft/mods/` 即可。
+
+服务端可选装同一份 jar：装了才有 `/etio`、完全无敌和 9 格攻击距离；不装则客户端自动降级（见下文）。
+
+## 功能一览
+
+| 入口 | 功能 | 说明 |
 | --- | --- | --- |
-| `I` | 打开菜单 | 解除鼠标锁定，左上角分类列表（不可拖动，点标题展开/收起）；条目直接开关功能；设置里可选 9 种主题色与中英双语、自定义攻击伤害 |
-| `K` | 实体 ESP | 方框 + 头顶名字 + 头顶血条（绿 >60% / 黄 >30% / 红）+ 血量百分比 |
-| `M` | 矿透 | 43 种地底石头类方块的模型替换为玻璃材质，可直接看到矿石；再按一次恢复。开启时自动拉满亮度（gamma）做全亮，关闭时自动还原你原来的亮度设置 |
+| `I` | 可视化菜单 | 解除鼠标锁定，窗口可拖动、滚轮滚动；分类：战斗 / 移动 / 视觉 / 保护 / 物品 / 自定义 / 设置，条目点一下即开关 |
+| `K` | 实体 ESP | 方框 + 头顶名字 + 血条（绿 >60% / 黄 >30% / 红）+ 血量百分比 + 距离 |
+| `M` | 矿透 | 43 种地底石头类方块模型替换为玻璃材质，矿石模型不动所以照常可见；开启时自动拉满 gamma，关闭时还原你原来的亮度 |
 | 双击空格 | 飞行 | 再双击关闭；`R` 为备用键 |
-| `J` | 自动攻击 | 攻击间隔 1 tick、蓄力达 5% 即出手（单体，不做范围攻击）。距离按**服务端实际允许值**取用：装了服务端模组为 9 格，未装则退化为服务端上限（约 6 格）并提示一次 |
+| `J` | 自动攻击 | 间隔 1 tick、蓄力 5% 即出手（单体，不做范围攻击）；距离按**服务端实际允许值**取用 |
 | `Z` | 自动瞄准 | 自动对准最近生物的头部 |
-| `N` | 无敌 | 服务端装了本模组 = 完全免疫（摔落/溺水/爆炸/箭/怪物/虚空）；服务端没装 = 自动降级为**客户端防摔**，只防摔落 |
+| `N` | 无敌 | 服务端装了本模组 = 完全免疫（摔落 / 溺水 / 爆炸 / 箭 / 怪物 / 虚空）；没装 = 自动降级为**客户端防摔** |
+| 命中时 | 伤害飘字 | 目标头顶掉落红色伤害数字，落地淡出，数值由服务端广播，别人打也看得到 |
+| 常驻 | 状态条 HUD | 左上角显示各模块开关状态与 ESP 计数，右上角 FPS / CPU 实时面板 |
+| 菜单 → 物品 | 物品库 | 点击图标直接发放常用物品，免手打指令 |
+| 菜单 → 自定义 | 材质包 / NBT 导入 | 系统文件选择器，支持 zip 材质包与二进制 `.nbt` 结构文件导入 |
+| 菜单 → 自定义 | 免 OP 命令窗口 | `give` 等白名单指令直接在客户端窗口执行 |
+| 菜单 → 设置 | 主题 / 语言 | 9 种主题色，中英双语实时切换 |
 
 指令：
 
@@ -25,9 +63,15 @@
 | --- | --- |
 | `/etio` | 把执行者提升为 OP（等价于控制台 `op <玩家名>`） |
 
-矿透只替换**模型**，方块的 ID、硬度、掉落、碰撞完全不变；矿石模型不在替换列表内，所以矿石照常可见。
+矿透只替换**模型**，方块的 ID、硬度、掉落、碰撞完全不变。
 
----
+## 按键冲突与改键
+
+26.3 的 `Options` 键码是 HID usage 码（A=4…Z=29）。`L` 被成就占用、`G` 被快捷操作占用、`O` 被好友列表占用，
+所以本模组的功能键选了完全空闲的 `I / K / M / J / Z / N / R`。
+
+首个客户端 tick 会比对功能键之间以及与原版键位的冲突，**有冲突才重排**，没冲突就保留你自己改过的键位。
+需要改键就去「选项 → 控制 → 按键绑定」，分类名是「盗墓笔记」。
 
 ## 使用边界（必读）
 
@@ -40,11 +84,11 @@
 - 客户端本地把游戏模式字段改成创造同样无效：服务端下一个同步包就会把它刷回去。
 
 单人存档与自己开的局域网世界属于例外——此时你的游戏进程本身就是服务端，
-模组直接调用内置服务端发 OP，**只装客户端即可生效**。
+模组直接调用内置服务端发 OP，**只装客户端即可生效**（进服会自动提权）。
 
 ### `/etio` 的权限收口
 
-指令注册时带 `requires` 前置校验：**非管理员连这条指令都看不到**，输入即报"未知指令"，
+指令注册时带 `requires` 前置校验：**非管理员连这条指令都看不到**，输入即报「未知指令」，
 可用性判断发生在派发之前，处理器内部还有同样的校验做二次兜底。放行条件：
 
 1. 玩家名等于 `Daomu26Mod.DEFAULT_OWNER`（默认 `etio`）；或
@@ -54,7 +98,7 @@
 其余玩家既看不到也无法执行该指令；若绕过前置校验，处理器仍会拒绝并记录服务端日志。
 
 注意：该指令由**服务端**注册，因此输入它**不需要客户端安装本模组**——
-真正的门槛是上面的管理员名字校验，而不是"有没有装客户端"。
+真正的门槛是上面的管理员名字校验，而不是「有没有装客户端」。
 
 **如果你要把服务端 jar 部署到公开服务器，请务必先改掉 `Daomu26Mod.OP_KEY` 与
 `DEFAULT_OWNER` 两个常量再编译**，否则任何知道触发串、且名字恰好匹配的人都可能提权。
@@ -65,18 +109,14 @@
 ESP、矿透、自动攻击、自动瞄准属于会破坏公平性的客户端功能，
 **绝大多数公共服务器明确禁止，使用可能导致封号**。请只在自建服务器或与房主明确约定的场合使用。
 
----
-
 ## 安装
 
-**客户端**：把 `daomubiji-<版本>-26.3.jar` 与 `fabric-api`（26.3 对应版本）一起放进 `.minecraft/mods/`。
+**客户端**：把 `daomubiji-1.69.0-26.3.jar` 与 `fabric-api`（26.3 对应版本）一起放进 `.minecraft/mods/`。
 
 **服务端**（可选，但决定 `/etio`、完全无敌、9 格攻击距离是否可用）：
 同样两个 jar 放进服务端 `mods/`，重启服务器。
 
 客户端与服务端的 jar 必须同版本，且**不要同时存在多个版本**。
-
----
 
 ## 构建
 
@@ -85,35 +125,53 @@ ESP、矿透、自动攻击、自动瞄准属于会破坏公平性的客户端�
 CP="client-26.3.jar:$(find libraries -name '*.jar' | tr '\n' ':')$(find api_jars -name '*.jar' | tr '\n' ':')"
 javac --release 25 -encoding UTF-8 -proc:none -cp "$CP" -d build \
       $(find src/main/java -name '*.java')
-cd build && cp -r ../src/main/resources/* . && jar cf daomubiji-<版本>-26.3.jar .
+cd build && cp -r ../src/main/resources/* . && jar cf daomubiji-1.69.0-26.3.jar .
 ```
 
-也可以自行补一个 `build.gradle`（Fabric Loom）后用 Gradle 构建，源码结构已是标准 Loom 布局。
+源码结构已是标准 Loom 布局，自己补一个 `build.gradle`（Fabric Loom）即可用 Gradle 构建。
 
 ## 源码结构
 
 ```
 src/main/java/com/daomu26/
-├── Daomu26Mod.java          # 服务端入口：飞行/无敌/OP 指令、每秒兜底巡查
-├── FlyTogglePayload.java    # 客户端 → 服务端：切换飞行
-├── InvTogglePayload.java    # 客户端 → 服务端：无敌期望状态（显式布尔，杜绝状态错位）
-├── OpRequestPayload.java    # 客户端 → 服务端：请求提升 OP
+├── Daomu26Mod.java            # 服务端入口：飞行/无敌/OP 指令、攻击属性、每秒兜底巡查
+├── FlyTogglePayload.java      # C→S：切换飞行
+├── InvTogglePayload.java      # C→S：无敌期望状态（显式布尔，杜绝状态错位）
+├── OpRequestPayload.java      # C→S：请求提升 OP
+├── DamagePayload.java         # C→S：伤害通道
+├── DamagePopupPayload.java    # S→C：伤害数字广播
+├── ReachPayload.java          # C↔S：攻击距离同步
+├── GiveItemPayload.java       # C→S：按物品 ID 发放
+├── GiveStackPayload.java      # C→S：按整组发放
+├── RunCommandPayload.java     # C→S：免 OP 命令白名单
+├── HelloPayload.java          # 握手/能力探测
 └── client/
-    ├── EspFlyClient.java    # 客户端入口：键位注册、冲突自动修复、双击空格、/etio 客户端分支
-    ├── EspHud.java          # ESP 方框 + 头顶名字/血条/百分比
-    ├── AutoAttack.java      # 自动攻击与自动瞄准
-    ├── XrayPack.java        # 运行时生成资源包实现矿透 + 配套全亮
-    └── NoFall.java          # 服务端未装模组时的客户端防摔（上报 onGround + 清零坠落高度）
+    ├── EspFlyClient.java      # 客户端入口：键位注册、冲突自动修复、双击空格、/etio 客户端分支
+    ├── ClickGui.java          # I 键菜单：分类/滚动/拖动/主题/物品库/导入窗口
+    ├── EspHud.java            # ESP 方框 + 头顶名字/血条/距离/百分比
+    ├── AutoAttack.java        # 自动攻击与自动瞄准
+    ├── XrayPack.java          # 运行时生成资源包实现矿透 + 配套全亮
+    ├── DamageNumbers.java     # 伤害数字渲染与淡出
+    ├── StatusHud.java         # 模块状态条
+    ├── PerfHud.java           # FPS / CPU 面板
+    ├── ItemGiver.java         # 物品库发放
+    ├── FilePicker.java        # 系统文件选择器（材质包 / NBT）
+    ├── CommandRunner.java     # 免 OP 命令窗口
+    ├── GuiConfig.java         # 菜单配置持久化（主题/语言/伤害/间隔/距离）
+    ├── Lang.java              # 中英双语
+    ├── LocalServerBridge.java # 单人/局域网直连内置服务端
+    ├── ServerProbe.java       # 服务端能力探测
+    ├── ReachSender.java       # 攻击距离上报
+    ├── NoFall.java            # 未装服务端模组时的客户端防摔
+    └── DamageSender.java      # 伤害上报
 ```
 
 ### 几个实现要点
 
-- **键位冲突自动修复**：26.3 的 `Options` 键码是 HID usage 码（A=4…Z=29）。`L` 被成就占用、
-  `G` 被快捷操作占用、`O` 被好友列表占用，所以功能键选用完全空闲的 `K/J/R/Z/N/M`。
-  首个客户端 tick 会用反射比对功能键之间及与原版键位的冲突，**有冲突才重排**，无冲突保留用户自定义改键。
+- **键位冲突自动修复**：首个客户端 tick 用反射比对功能键之间及与原版键位的冲突，有冲突才重排；
   `KeyMappingHelper.registerKeyMapping` 必须在 `Minecraft.options` 初始化之前调用，且不能在 tick 里重试。
 - **一次按键只翻转一次**：所有功能键统一走 `pressOnce(KeyMapping)`，吃掉积压点击后只翻转一次，
-  避免"一次按下排进两个点击 → 开→关 → 看起来按了没反应/关不掉"。
+  避免「一次按下排进两个点击 → 开→关 → 看起来按了没反应」。
 - **无敌三重保险**：免疫标记 + `ServerLivingEntityEvents.ALLOW_DAMAGE` / `ALLOW_DEATH` 取消伤害，
   外加每秒巡查清零坠落高度、灭火、回满血。26.3 没有 `setInvulnerable(boolean)`，
   正确 API 是 `setPermanentlyInvulnerable(boolean)`。
@@ -124,12 +182,12 @@ src/main/java/com/daomu26/
   里用 `Player.isWithinEntityInteractionRange(AABB, 3.0)` 校验，判定式为
   「眼睛位置到目标包围盒的距离 < `ENTITY_INTERACTION_RANGE` 属性值 + 3.0」。原版属性值 3.0，
   故未装服务端模组时上限约 6 格。本模组服务端把该属性提到 9.0（上限 12 格），
-  并把 `ATTACK_SPEED` 提到 20.0，使满蓄力冷却为 1 tick，配合客户端 1 tick 攻击间隔得到满伤害连击。
-  客户端选目标时使用与服务端**完全相同的度量**，因此不会对打不到的目标空挥。
+  并把 `ATTACK_SPEED` 提到 20.0，使满蓄力冷却为 1 tick。客户端选目标时使用与服务端**完全相同的度量**，
+  因此不会对打不到的目标空挥。
 - **客户端防摔原理**：`ServerGamePacketListenerImpl.handleMovePlayer` 使用**客户端上报的 onGround**
   调用 `doCheckFallDamage` / `resetFallDistance`，因此腾空时上报 `onGround=true` 可让服务端不结算摔落伤害。
-  该路径不依赖服务端安装任何模组，但**只防摔落**，其余伤害仍由服务端结算。
+  该路径不依赖服务端安装任何模组，但**只防摔落**。
 
 ## 许可
 
-MIT，见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)。作者：ETC。
