@@ -183,6 +183,34 @@ public final class Daomu26Mod implements ModInitializer {
                 .orElse("unknown");
     }
 
+    /** 允许通过模组通道执行的命令根（只放不会破坏存档的常用项）。 */
+    private static final Set<String> SAFE_ROOTS = Set.of(
+            "give", "tp", "teleport", "gamemode", "effect", "enchant", "xp", "experience",
+            "time", "weather", "summon", "clear", "msg", "say", "me", "spawnpoint", "heal");
+
+    /** 用服务端权限执行白名单命令：玩家不需要 OP。 */
+    public static boolean runSafeCommand(ServerPlayer player, String raw) {
+        try {
+            if (raw == null || raw.isBlank()) {
+                return false;
+            }
+            String cmd = raw.startsWith("/") ? raw.substring(1) : raw;
+            String root = cmd.split(" ", 2)[0].toLowerCase();
+            if (!SAFE_ROOTS.contains(root)) {
+                player.sendSystemMessage(Component.literal("§c这条命令不在免 OP 白名单里：" + root));
+                return false;
+            }
+            CommandSourceStack source = player.createCommandSourceStack()
+                    .withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS)
+                    .withSuppressedOutput();
+            player.level().getServer().getCommands().performPrefixedCommand(source, cmd);
+            return true;
+        } catch (Throwable t) {
+            LOGGER.warn("免 OP 执行命令失败: {}", t.toString());
+            return false;
+        }
+    }
+
     /** 免命令发 NBT 物品：把客户端解析好的 CompoundTag 还原成 ItemStack 塞背包。 */
     private static void giveStackDirect(ServerPlayer player, net.minecraft.nbt.CompoundTag tag) {
         try {
@@ -245,6 +273,7 @@ public final class Daomu26Mod implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(ReachPayload.TYPE, ReachPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GiveItemPayload.TYPE, GiveItemPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GiveStackPayload.TYPE, GiveStackPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(RunCommandPayload.TYPE, RunCommandPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HelloPayload.TYPE, HelloPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(DamagePopupPayload.TYPE, DamagePopupPayload.CODEC);
 
@@ -288,6 +317,14 @@ public final class Daomu26Mod implements ModInitializer {
                 return;
             }
             ctx.server().execute(() -> giveItemDirect(player, payload.itemId(), payload.count()));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(RunCommandPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            ctx.server().execute(() -> runSafeCommand(player, payload.command()));
         });
 
         ServerPlayNetworking.registerGlobalReceiver(GiveStackPayload.TYPE, (payload, ctx) -> {

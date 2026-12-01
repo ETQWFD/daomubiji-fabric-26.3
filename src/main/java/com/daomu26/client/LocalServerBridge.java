@@ -115,6 +115,28 @@ public final class LocalServerBridge {
         });
     }
 
+    /** 单机免 OP 执行命令（白名单由 CommandRunner 统一校验）。 */
+    public static void runCommand(String command) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.hasSingleplayerServer()) {
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            try {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp != null) {
+                    com.daomu26.Daomu26Mod.runSafeCommand(sp, command);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
     /** 单机直接改无敌（不依赖指令/权限）。 */
     public static void setInvulnerable(boolean inv) {
         Minecraft mc = Minecraft.getInstance();

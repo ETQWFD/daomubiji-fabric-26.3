@@ -57,6 +57,7 @@ public final class ClickGui extends Screen {
     private int ax = 360;
     private int ay = 8;
     private int auxScroll = 0;
+    private final StringBuilder cmdInput = new StringBuilder();
     private boolean dragAux = false;
     private boolean dragPerf = false;
     private final List<String[]> auxRows = new ArrayList<>();
@@ -81,6 +82,8 @@ public final class ClickGui extends Screen {
     private static final int A_PACKS = 12;
     private static final int A_NBT = 13;
     private static final int A_PERF = 14;
+    private static final int A_CMD = 15;
+    private static final int A_NAME = 16;
 
     /** 物品库里可一键发放的物品：id + 中文名。 */
     private static final String[][] ITEMS = {
@@ -142,7 +145,9 @@ public final class ClickGui extends Screen {
                 new Row("row.items", A_ITEMS)));
         cats.add(new Cat("cat.custom",
                 new Row("row.packs", A_PACKS),
-                new Row("row.nbt", A_NBT)));
+                new Row("row.nbt", A_NBT),
+                new Row("row.cmd", A_CMD),
+                new Row("row.name", A_NAME)));
         cats.add(new Cat("cat.settings",
                 new Row("row.perf", A_PERF),
                 new Row("row.theme", A_SETTINGS),
@@ -418,6 +423,29 @@ public final class ClickGui extends Screen {
                 refreshAux();
                 auxOpen = true;
             }
+            case A_NAME -> {
+                if (mc.player == null) {
+                    return;
+                }
+                if (mc.player.getCustomName() != null) {
+                    mc.player.setCustomName(null);
+                    toast(mc, "已恢复原名称");
+                } else {
+                    StringBuilder sb = new StringBuilder("§k");
+                    String pool = "jcmjxjqzvbnm";
+                    java.util.Random r = new java.util.Random();
+                    for (int i = 0; i < 8; i++) {
+                        sb.append(pool.charAt(r.nextInt(pool.length())));
+                    }
+                    mc.player.setCustomName(Component.literal(sb.toString()));
+                    toast(mc, "名称已设置为乱码（§k 混淆）");
+                }
+            }
+            case A_CMD -> {
+                auxMode = 3;
+                cmdInput.setLength(0);
+                auxOpen = true;
+            }
             case A_DAMAGE -> {
                 float v = GuiConfig.damageValue;
                 if (!GuiConfig.damageOn) {
@@ -471,6 +499,23 @@ public final class ClickGui extends Screen {
         }
     }
 
+    /** 命令窗口：输入一行命令，回车直接执行（服务端装了模组就不需要 OP）。 */
+    private void drawCommandWindow(GuiGraphicsExtractor g, int mouseX, int mouseY, int themeDark) {
+        int h = 64;
+        g.fill(ax, ay, ax + AWW, ay + h, COL_BG);
+        g.fill(ax, ay, ax + AWW, ay + 16, themeDark);
+        g.text(this.font, Component.literal("执行命令"), ax + 6, ay + 4, COL_TEXT, false);
+        g.text(this.font, Component.literal("回车执行 · 免 OP"), ax + 74, ay + 4, COL_MUTED, false);
+        g.fill(ax + 6, ay + 22, ax + AWW - 6, ay + 38, 0xFF1A2433);
+        String shown = cmdInput.length() == 0 ? "give @s diamond 64" : cmdInput.toString();
+        int color = cmdInput.length() == 0 ? COL_MUTED : COL_TEXT;
+        g.text(this.font, Component.literal("§f/" + shown), ax + 9, ay + 26, color, false);
+        g.text(this.font, Component.literal("支持 give/tp/gamemode/effect/enchant/time/weather/summon"),
+                ax + 6, ay + 44, COL_MUTED, false);
+        g.text(this.font, Component.literal("命令由服务端代执行，玩家没有 OP 也能用"),
+                ax + 6, ay + 54, COL_MUTED, false);
+    }
+
     /** 扫描材质包目录 / NBT 目录，填充第三窗口。 */
     private void refreshAux() {
         auxRows.clear();
@@ -478,6 +523,7 @@ public final class ClickGui extends Screen {
         Minecraft mc = Minecraft.getInstance();
         try {
             if (auxMode == 1) {
+                auxRows.add(new String[]{"__import", "＋ 导入材质包…", "选择 zip"});
                 Path dir = mc.getResourcePackDirectory();
                 Files.createDirectories(dir);
                 var repo = mc.getResourcePackRepository();
@@ -499,12 +545,14 @@ public final class ClickGui extends Screen {
                     }
                 }
             } else if (auxMode == 2) {
+                auxRows.add(new String[]{"__import", "＋ 导入 NBT 文件…", "snbt/txt/nbt"});
                 Path dir = FabricLoader.getInstance().getConfigDir().resolve("daomubiji-nbt");
                 Files.createDirectories(dir);
                 try (Stream<Path> list = Files.list(dir)) {
                     for (Path p : list.sorted().toList()) {
                         String name = p.getFileName().toString().toLowerCase();
-                        if (name.endsWith(".snbt") || name.endsWith(".nbt") || name.endsWith(".txt")) {
+                        if (name.endsWith(".snbt") || name.endsWith(".nbt") || name.endsWith(".txt")
+                                || name.endsWith(".dat") || name.endsWith(".json")) {
                             auxRows.add(new String[]{p.toString(), p.getFileName().toString(), "点击导入"});
                         }
                     }
@@ -522,6 +570,46 @@ public final class ClickGui extends Screen {
             return;
         }
         String[] entry = auxRows.get(index);
+        if ("__import".equals(entry[0])) {
+            if (auxMode == 1) {
+                Path picked = FilePicker.pickZip();
+                if (picked != null) {
+                    try {
+                        Path dir = mc.getResourcePackDirectory();
+                        Files.createDirectories(dir);
+                        Path target = dir.resolve(picked.getFileName().toString());
+                        Files.copy(picked, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        String id = "file/" + target.getFileName().toString().replaceAll("(?i)\\.zip$", "");
+                        var list = new java.util.ArrayList<>(mc.options.resourcePacks);
+                        if (!list.contains(id)) {
+                            list.add(id);
+                        }
+                        mc.options.resourcePacks = list;
+                        mc.options.save();
+                        mc.reloadResourcePacks();
+                        toast(mc, "已导入并启用：" + target.getFileName());
+                        refreshAux();
+                    } catch (Throwable t) {
+                        toast(mc, "导入失败：" + t.getClass().getSimpleName());
+                    }
+                }
+            } else {
+                Path picked = FilePicker.pickNbt();
+                if (picked != null) {
+                    try {
+                        Path dir = FabricLoader.getInstance().getConfigDir().resolve("daomubiji-nbt");
+                        Files.createDirectories(dir);
+                        Files.copy(picked, dir.resolve(picked.getFileName().toString()),
+                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        toast(mc, "已导入：" + picked.getFileName());
+                        refreshAux();
+                    } catch (Throwable t) {
+                        toast(mc, "导入失败：" + t.getClass().getSimpleName());
+                    }
+                }
+            }
+            return;
+        }
         if (auxMode == 1) {
             try {
                 var repo = mc.getResourcePackRepository();
@@ -541,8 +629,19 @@ public final class ClickGui extends Screen {
             }
         } else if (auxMode == 2) {
             try {
-                String text = Files.readString(Path.of(entry[0]));
-                var tag = TagParser.parseCompoundFully(text.trim());
+                Path file = Path.of(entry[0]);
+                String lower = file.getFileName().toString().toLowerCase();
+                net.minecraft.nbt.CompoundTag tag;
+                if (lower.endsWith(".nbt") || lower.endsWith(".dat")) {
+                    try {
+                        tag = net.minecraft.nbt.NbtIo.readCompressed(file,
+                                net.minecraft.nbt.NbtAccounter.unlimitedHeap());
+                    } catch (Throwable bin) {
+                        tag = net.minecraft.nbt.NbtIo.read(file);
+                    }
+                } else {
+                    tag = TagParser.parseCompoundFully(Files.readString(file).trim());
+                }
                 if (ItemGiver.giveStack(tag)) {
                     toast(mc, "已导入 NBT 物品：" + entry[1]);
                 }
@@ -553,6 +652,10 @@ public final class ClickGui extends Screen {
     }
 
     private void drawAux(GuiGraphicsExtractor g, int mouseX, int mouseY, int theme, int themeDark) {
+        if (auxMode == 3) {
+            drawCommandWindow(g, mouseX, mouseY, themeDark);
+            return;
+        }
         int shown = Math.min(auxRows.size(), 12);
         int h = 16 + Math.max(shown, 1) * AWROW + 12;
         g.fill(ax, ay, ax + AWW, ay + h, COL_BG);
@@ -732,6 +835,65 @@ public final class ClickGui extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int k = event.key();
+        if (auxOpen && auxMode == 3) {
+            int mods = event.modifiers();
+            if (k == 257 || k == 335) { // Enter / 小键盘 Enter
+                String cmd = cmdInput.toString().trim();
+                if (!cmd.isEmpty() && CommandRunner.run(cmd)) {
+                    toast(Minecraft.getInstance(), "已执行：/" + cmd);
+                }
+                cmdInput.setLength(0);
+                return true;
+            }
+            if (k == 259) { // Backspace
+                if (cmdInput.length() > 0) {
+                    cmdInput.deleteCharAt(cmdInput.length() - 1);
+                }
+                return true;
+            }
+            if (k == 256) { // Esc 关掉命令窗
+                auxOpen = false;
+                return true;
+            }
+            if (k == 32) {
+                cmdInput.append(' ');
+                return true;
+            }
+            boolean shift = (mods & 0x1) != 0;
+            if (k >= 65 && k <= 90) {
+                char c = (char) ('a' + (k - 65));
+                if (shift) {
+                    c = Character.toUpperCase(c);
+                }
+                if (k == 50 && shift) {
+                    c = '@';
+                }
+                cmdInput.append(c);
+                return true;
+            }
+            if (k >= 48 && k <= 57) {
+                char c = (char) ('0' + (k - 48));
+                cmdInput.append(shift && k == 50 ? '@' : c);
+                return true;
+            }
+            if (k == 47) { // /
+                cmdInput.append('/');
+                return true;
+            }
+            if (k == 45) {
+                cmdInput.append('_');
+                return true;
+            }
+            if (k == 46) {
+                cmdInput.append('.');
+                return true;
+            }
+            if (k == 39) {
+                cmdInput.append(':');
+                return true;
+            }
+            return true;
+        }
         if (k == 73 || k == 12) {
             this.onClose();
             return true;

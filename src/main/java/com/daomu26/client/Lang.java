@@ -44,6 +44,10 @@ public final class Lang {
         en("row.packs", "Resource Packs");
         zh("row.nbt", "导入 NBT");
         en("row.nbt", "Import NBT");
+        zh("row.name", "乱码名称");
+        en("row.name", "Obfuscated Name");
+        zh("row.cmd", "执行命令");
+        en("row.cmd", "Run Command");
         zh("row.perf", "FPS/CPU 面板");
         en("row.perf", "FPS/CPU Panel");
         zh("row.damage", "攻击伤害");
