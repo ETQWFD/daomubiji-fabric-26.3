@@ -7,7 +7,7 @@
   "authors": [
     "Daomu Biji Mod"
   ],
-  "license": "MIT",
+  "license": "LicenseRef-ETC-NonCommercial",
   "environment": "*",
   "entrypoints": {
     "main": [

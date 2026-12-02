@@ -4,7 +4,9 @@
 
 服务端装同一份 jar 时，还会解锁「进服自动管理员」「无 OP 命令窗」「乱码名称服务端同步」「完全无敌」「64 格攻击距离」。
 
-![version](https://img.shields.io/badge/version-1.72.0--26.3-2ea44f) ![minecraft](https://img.shields.io/badge/Minecraft-26.3-62b47a) ![fabric](https://img.shields.io/badge/Fabric-0.16.0%2B-dbb06c) ![java](https://img.shields.io/badge/Java-25-e76f00) ![license](https://img.shields.io/badge/license-MIT-blue)
+![version](https://img.shields.io/badge/version-1.72.0--26.3-2ea44f) ![minecraft](https://img.shields.io/badge/Minecraft-26.3-62b47a) ![fabric](https://img.shields.io/badge/Fabric-0.16.0%2B-dbb06c) ![java](https://img.shields.io/badge/Java-25-e76f00) ![license](https://img.shields.io/badge/license-禁止商用-red) ![copyright](https://img.shields.io/badge/©-ETC%20(ETQWFD)-inactive)
+
+> ⛔ **禁止商用。** 本项目版权归 **ETC（ETQWFD）** 所有，仅限个人学习、研究与不收费的自建服务器使用；不得售卖、付费分发或用于任何盈利性服务器 / 平台。作者只负责开发，**不承担任何使用后果与责任**。详见「[版权与许可](#版权与许可)」。
 
 > ⚠️ 请先读「使用边界」一节再决定要不要在多人服务器上使用。
 
@@ -209,32 +211,30 @@ src/main/java/com/daomu26/
 - 无 OP 命令窗为什么不是漏洞：指令文本由客户端发出，但执行发生在服务端、用的是服务端自己的命令源，玩家本身没有被授予 OP 标记；`/op`、`/deop` 在服务端侧过滤，所以无法借此改 OP 名单。服务端没装本模组时这条路径根本不存在。
 - 客户端防摔原理：`ServerGamePacketListenerImpl.handleMovePlayer` 使用客户端上报的 onGround 调用 `doCheckFallDamage` / `resetFallDistance`，因此腾空时上报 `onGround=true` 可让服务端不结算摔落伤害。该路径不依赖服务端安装任何模组，但只防摔落。
 
-## 许可
+## 版权与许可
 
-本项目以 **MIT License** 发布，完整条款见 [LICENSE](LICENSE)，正文如下：
+**本项目禁止商用。** 全部源代码、文档与构建产物的著作权归 **ETC（ETQWFD）** 所有，作者只负责开发，不承担任何使用后果与责任。完整条款见 [LICENSE](LICENSE)。
 
-```
-MIT License
+### 可以做什么
 
-Copyright (c) 2026 ETC (ETQWFD)
+- 个人学习、研究；
+- 在自己的单人存档或自建服务器里使用（不向任何人收费）；
+- 在**完整保留**版权声明与许可全文、标注原作者 ETC 与项目地址的前提下，免费、非商业地转载、分发与修改。
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+### 不可以做什么
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+- 售卖、付费下载、付费分发本项目或其修改版；
+- 把本项目整体或部分塞进付费产品、付费服务、会员权益或增值功能；
+- 用于任何盈利性质的服务器、平台、代练、代部署、代编译或工作室经营；
+- 以本项目代码为基础做商业软件、商业模组或商业定制项目；
+- 移除、篡改、隐藏署名与许可条款。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
+### 权利归属说明
 
-简单说：你可以自由使用、修改、分发、商用，保留版权声明与许可声明即可；作者不提供任何担保。Minecraft 及 Fabric 相关权利归 Mojang / Fabric 团队所有，本项目与它们无隶属关系。
+- 本项目的代码、文档、jar 产物版权归 **ETC**；
+- Minecraft 及其名称、商标、美术与音频资源归 **Mojang Studios / Microsoft**，Fabric Loader / Fabric API 归其各自作者——**并不意味着这些权益归本项目或由本项目转授**；
+- 本项目是独立第三方作品，与 Mojang、Microsoft、Fabric 官方**没有任何隶属、赞助、授权或背书关系**，也不包含、不再分发它们的原始资源文件。
+
+### 免责声明
+
+作者仅负责开发，不参与、不控制、不担保任何人的安装、部署与使用行为。本项目按「现状」提供，不附带任何明示或默示担保。对因使用或无法使用本项目造成的任何直接、间接、偶然、特殊或后果性损害——包括但不限于账号封禁、存档丢失、设备或服务器损坏、第三方索赔、平台处罚与法律纠纷——**作者概不负责**。使用者需自行确认行为符合所在服务器规则、平台条款与当地法律，并自行承担全部后果。

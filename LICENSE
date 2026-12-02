@@ -1,21 +1,46 @@
-MIT License
+盗墓之笔记 · Minecraft 26.3 Fabric 模组 授权条款
+Copyright (c) 2026 ETC (ETQWFD). All rights reserved.
+禁止商用 · 禁止二次售卖 · 禁止用于盈利性服务器
 
-Copyright (c) 2026 ETC (ETQWFD)
+一、许可范围：仅限非商业用途
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+允许：
+1. 个人学习、研究，以及在自己的单人存档或自建服务器（不向任何人收取费用）中使用；
+2. 在完整保留本版权声明与本许可全文的前提下，免费、非商业地转载、分发本项目及其修改版；
+3. 基于本项目进行修改，修改版同样受本许可约束。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+禁止（任何形式的商业使用）：
+1. 售卖、付费下载、付费分发本项目或其修改版；
+2. 将本项目整体或部分作为付费产品、付费服务、会员权益或增值功能的一部分；
+3. 用于任何盈利性质的服务器、平台、代练、代部署、代编译或工作室经营；
+4. 以本项目代码为基础制作商业软件、商业模组或商业定制项目；
+5. 移除、篡改、隐藏本版权声明、作者署名或本许可条款。
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+二、署名
+
+任何分发或修改版本必须在显著位置保留本版权声明与本许可全文，并标注原作者 ETC 与项目地址：
+https://github.com/ETQWFD/daomubiji-fabric-26.3
+
+三、权利归属
+
+1. 本项目的全部源代码、文档与构建产物的著作权归 ETC（ETQWFD）所有。
+2. Minecraft 及其相关名称、商标、美术与音频资源归 Mojang Studios / Microsoft 所有；
+   Fabric Loader / Fabric API 归其各自作者所有。
+3. 本项目是独立的第三方作品，与 Mojang、Microsoft、Fabric 官方不存在任何隶属、赞助、授权或背书关系，
+   也不包含、不再分发上述项目的任何原始资源文件。
+4. 上述第三方权利仅归其各自所有者，不因本许可而转移；本许可只约束本项目自身的内容，
+   并不主张对 Minecraft、Fabric 及其资源享有任何权利。
+
+四、免责声明
+
+1. 作者仅负责本项目的开发，不参与、不控制、不担保任何人的安装、部署与使用行为。
+2. 本项目按「现状」提供，不附带任何明示或默示的担保，包括但不限于适销性、特定用途适用性与不侵权担保。
+3. 在任何情况下，作者均不对因使用或无法使用本项目而产生的任何直接、间接、偶然、特殊、惩罚性或后果性损害
+   承担责任，包括但不限于：游戏账号封禁、存档或数据丢失、设备与服务器损坏、第三方索赔、平台处罚、
+   法律纠纷以及任何其他损失。
+4. 使用者应自行确认其使用行为符合所在服务器规则、平台服务条款与当地法律法规，并自行承担全部后果。
+5. 作者保留在不另行通知的情况下修改本项目功能与本许可条款的权利。
+
+五、许可终止
+
+违反上述任一条款，本许可立即自动终止，使用者须立即停止使用并删除全部副本。
