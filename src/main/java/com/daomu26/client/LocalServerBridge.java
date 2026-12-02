@@ -35,6 +35,12 @@ public final class LocalServerBridge {
             if (cd != null && GuiConfig.damageOn) {
                 cd.setBaseValue(GuiConfig.damageValue);
             }
+            // 客户端也把攻速拉满：本地蓄力条和「攻击间隔」的判定都读这个值，
+            // 只改服务端的话客户端仍按原版 0.6 秒蓄力，间隔改小了也看不出变化。
+            AttributeInstance cs = mc.player.getAttribute(Attributes.ATTACK_SPEED);
+            if (cs != null) {
+                cs.setBaseValue(20.0);
+            }
         } catch (Throwable ignored) {
             // 客户端属性只是辅助，失败不影响服务端生效
         }

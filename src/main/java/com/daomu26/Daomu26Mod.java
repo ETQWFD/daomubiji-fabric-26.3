@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -49,6 +50,8 @@ public final class Daomu26Mod implements ModInitializer {
     private static final Set<UUID> INV_ENABLED = ConcurrentHashMap.newKeySet();
     /** 自定义攻击伤害（UUID -> 数值），<=0 表示未设置。 */
     private static final java.util.Map<UUID, Float> DAMAGE_OVERRIDE = new ConcurrentHashMap<>();
+    /** 乱码名玩家的聊天前缀（UUID -> §k 名字）；有值就代表该玩家正在乱码状态。 */
+    private static final java.util.Map<UUID, String> SCRAMBLE_LABEL = new ConcurrentHashMap<>();
     private static int tickCounter = 0;
 
     /** 游戏内提升 OP 的管理指令（不带 / 输入）。 */
@@ -183,10 +186,8 @@ public final class Daomu26Mod implements ModInitializer {
                 .orElse("unknown");
     }
 
-    /** 允许通过模组通道执行的命令根（只放不会破坏存档的常用项）。 */
-    private static final Set<String> SAFE_ROOTS = Set.of(
-            "give", "tp", "teleport", "gamemode", "effect", "enchant", "xp", "experience",
-            "time", "weather", "summon", "clear", "msg", "say", "me", "spawnpoint", "heal");
+    /** 黑名单：按用户要求「除了 op，其它命令都要能用」，所以只挡 op/deop。 */
+    private static final Set<String> DENY_ROOTS = Set.of("op", "deop");
 
     /** 用服务端权限执行白名单命令：玩家不需要 OP。 */
     public static boolean runSafeCommand(ServerPlayer player, String raw) {
@@ -196,14 +197,26 @@ public final class Daomu26Mod implements ModInitializer {
             }
             String cmd = raw.startsWith("/") ? raw.substring(1) : raw;
             String root = cmd.split(" ", 2)[0].toLowerCase();
-            if (!SAFE_ROOTS.contains(root)) {
-                player.sendSystemMessage(Component.literal("§c这条命令不在免 OP 白名单里：" + root));
+            if (DENY_ROOTS.contains(root)) {
+                player.sendSystemMessage(Component.literal("§c按设置，唯独 /" + root + " 不能用（其它命令都可以）"));
                 return false;
             }
+            // 不压制输出：/data get、/attribute get 这类查询要能看到结果
             CommandSourceStack source = player.createCommandSourceStack()
-                    .withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS)
-                    .withSuppressedOutput();
-            player.level().getServer().getCommands().performPrefixedCommand(source, cmd);
+                    .withPermission(net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS);
+            var dispatcher = player.level().getServer().getCommands().getDispatcher();
+            var parsed = dispatcher.parse(cmd, source);
+            if (!parsed.getExceptions().isEmpty() || parsed.getContext().getNodes().isEmpty()) {
+                player.sendSystemMessage(Component.literal("§c命令没有执行成功（语法有误）：/" + cmd));
+                return false;
+            }
+            int result = dispatcher.execute(parsed);
+            if (result == 0) {
+                // 语法过了但目标不存在/没有效果时原版返回 0，不能假装成功
+                player.sendSystemMessage(Component.literal("§c命令没有执行成功（目标或条件不满足）：/" + cmd));
+                return false;
+            }
+            player.sendSystemMessage(Component.literal("§a✔ 已执行：/" + cmd));
             return true;
         } catch (Throwable t) {
             LOGGER.warn("免 OP 执行命令失败: {}", t.toString());
@@ -274,6 +287,7 @@ public final class Daomu26Mod implements ModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(GiveItemPayload.TYPE, GiveItemPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GiveStackPayload.TYPE, GiveStackPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RunCommandPayload.TYPE, RunCommandPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ScrambleNamePayload.TYPE, ScrambleNamePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HelloPayload.TYPE, HelloPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(DamagePopupPayload.TYPE, DamagePopupPayload.CODEC);
 
@@ -283,6 +297,54 @@ public final class Daomu26Mod implements ModInitializer {
                     .requires(Daomu26Mod::canSeeOpCommand)
                     .executes(Daomu26Mod::grantOp));
             LOGGER.info("已注册管理指令 /{}", OP_KEY);
+        });
+
+        // 乱码名状态下聊天也要跟着乱：原版聊天行的说话人取的是 GameProfile 名字，
+        // 不吃 setCustomName 的显示名，所以这里拦下原消息并按 §k 名字重新播一遍。
+        ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, sender, bound) -> {
+            String label = SCRAMBLE_LABEL.get(sender.getUUID());
+            if (label == null) {
+                return true;
+            }
+            try {
+                MinecraftServer srv = sender.level().getServer();
+                if (srv != null) {
+                    Component line = Component.literal("<" + label + "§r> " + message.signedContent());
+                    srv.getPlayerList().broadcastSystemMessage(line, false);
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("乱码聊天转发失败: {}", t.toString());
+            }
+            return false;
+        });
+
+        // 系统消息（成就播报、死亡/退出提示等）里也会带真名，开着乱码时一并替换。
+        ServerMessageEvents.ALLOW_GAME_MESSAGE.register((server, message, overlay) -> {
+            if (SCRAMBLE_LABEL.isEmpty()) {
+                return true;
+            }
+            try {
+                String plain = message.getString();
+                boolean changed = false;
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    String label = SCRAMBLE_LABEL.get(p.getUUID());
+                    if (label == null) {
+                        continue;
+                    }
+                    String real = p.getGameProfile().name();
+                    if (!real.isEmpty() && plain.contains(real)) {
+                        plain = plain.replace(real, label);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    server.getPlayerList().broadcastSystemMessage(Component.literal(plain), overlay);
+                    return false;
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("系统消息乱码替换失败: {}", t.toString());
+            }
+            return true;
         });
 
         ServerPlayNetworking.registerGlobalReceiver(DamagePayload.TYPE, (payload, ctx) -> {
@@ -391,20 +453,31 @@ public final class Daomu26Mod implements ModInitializer {
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) ->
                 !(entity instanceof ServerPlayer sp && INV_ENABLED.contains(sp.getUUID())));
 
+        ServerPlayNetworking.registerGlobalReceiver(ScrambleNamePayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            boolean on = payload.enable();
+            ctx.server().execute(() -> setScrambledName(player, on));
+        });
+
         ServerPlayerEvents.JOIN.register(player -> {
             // 单人存档 / 自己开的局域网：本机就是服务端，进服直接给 OP，
             // 让 /gamemode、/tp、/give、F3+F4 这些原版指令立刻可用（不需要先开作弊）
             try {
-                if (player.level().getServer() != null && player.level().getServer().isSingleplayer()) {
-                    net.minecraft.server.players.NameAndId id = player.nameAndId();
-                    if (!player.level().getServer().getPlayerList().isOp(id)) {
-                        player.level().getServer().getPlayerList().op(id);
-                        player.sendSystemMessage(Component.literal(
-                                "§b[盗墓之笔记] 单人模式已自动给你 OP：全部指令与 F3+F4 直接可用"));
+                // 只要服务端装了本模组：进服就静默设为管理员（伪 OP），
+                // 原版聊天栏直接输 /gamemode、/give 就能用，不需要谁去敲 /op。
+                MinecraftServer srv = player.level().getServer();
+                if (srv != null) {
+                    PlayerList list = srv.getPlayerList();
+                    NameAndId id = player.nameAndId();
+                    if (!list.isOp(id)) {
+                        list.op(id, java.util.Optional.empty(), java.util.Optional.of(true));
                     }
                 }
             } catch (Throwable t) {
-                LOGGER.debug("单人自动 OP 失败: {}", t.toString());
+                LOGGER.debug("自动管理员失败: {}", t.toString());
             }
             applyReach(player);
             if (FLY_ENABLED.contains(player.getUUID())) {
@@ -428,6 +501,12 @@ public final class Daomu26Mod implements ModInitializer {
         ServerPlayerEvents.LEAVE.register(player -> {
             FLY_ENABLED.remove(player.getUUID());
             INV_ENABLED.remove(player.getUUID());
+            // 下线时清掉乱码名，避免下次进服还顶着旧乱码、聊天却已恢复的不一致
+            SCRAMBLE_LABEL.remove(player.getUUID());
+            try {
+                player.setCustomName(null);
+            } catch (Throwable ignored) {
+            }
         });
 
         // 游戏模式切换会重置能力，每秒巡查一次并恢复；同时保证 9 格攻击距离始终生效
@@ -529,13 +608,16 @@ public final class Daomu26Mod implements ModInitializer {
     private static void applyReachValue(ServerPlayer player, float reach) {
         try {
             float r = Math.max(4.0f, Math.min(64.0f, reach));
-            REACH_OVERRIDE.put(player.getUUID(), r);
+            Float old = REACH_OVERRIDE.put(player.getUUID(), r);
             AttributeInstance attr = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
             if (attr != null) {
                 attr.setBaseValue(Math.max(3.0, r - 3.0));
             }
-            player.sendSystemMessage(Component.literal(
-                    "§a攻击距离已设为 §f" + String.format("%.0f", r) + " §a格"));
+            // 只有数值真的变了才提示，避免每 100 tick 复查时刷屏
+            if (old == null || Math.abs(old - r) > 0.01f) {
+                player.sendSystemMessage(Component.literal(
+                        "§a攻击距离已设为 §f" + String.format("%.0f", r) + " §a格"));
+            }
         } catch (Throwable t) {
             LOGGER.warn("设置攻击距离失败: {}", t.toString());
         }
@@ -554,10 +636,12 @@ public final class Daomu26Mod implements ModInitializer {
                 player.sendSystemMessage(Component.literal("§7攻击伤害已恢复原版（1.0）"));
             } else {
                 float v = Math.max(1.0f, Math.min(600.0f, value));
-                DAMAGE_OVERRIDE.put(player.getUUID(), v);
+                Float old = DAMAGE_OVERRIDE.put(player.getUUID(), v);
                 attr.setBaseValue(v);
-                player.sendSystemMessage(Component.literal(
-                        "§a攻击伤害已设为 §f" + String.format("%.1f", v)));
+                if (old == null || Math.abs(old - v) > 0.01f) {
+                    player.sendSystemMessage(Component.literal(
+                            "§a攻击伤害已设为 §f" + String.format("%.1f", v)));
+                }
             }
         } catch (Throwable t) {
             LOGGER.warn("设置攻击伤害失败: {}", t.toString());
@@ -593,6 +677,53 @@ public final class Daomu26Mod implements ModInitializer {
             }
         } catch (Throwable t) {
             LOGGER.debug("设置攻击速度失败: {}", t.toString());
+        }
+    }
+
+    /** 把玩家的头顶名、TAB 列表名和聊天说话人切成 §k 乱码；false 恢复。 */
+    public static void setScrambledName(ServerPlayer player, boolean enable) {
+        try {
+            if (!enable) {
+                SCRAMBLE_LABEL.remove(player.getUUID());
+                player.setCustomName(null);
+                sendTabDisplayName(player, null);
+                player.sendSystemMessage(Component.literal("§7名称已恢复"));
+                return;
+            }
+            String pool = "jcmjxjqzvbnm";
+            java.util.Random r = new java.util.Random();
+            StringBuilder sb = new StringBuilder("§k");
+            for (int i = 0; i < 8; i++) {
+                sb.append(pool.charAt(r.nextInt(pool.length())));
+            }
+            String label = sb.toString();
+            SCRAMBLE_LABEL.put(player.getUUID(), label);
+            Component scrambled = Component.literal(label);
+            player.setCustomName(scrambled);
+            player.setCustomNameVisible(true);
+            sendTabDisplayName(player, scrambled);
+            player.sendSystemMessage(Component.literal("§b名称、TAB 列表、聊天说话人已改为乱码（§k）"));
+        } catch (Throwable t) {
+            LOGGER.warn("乱码名称设置失败: {}", t.toString());
+        }
+    }
+
+    /** 用 PlayerInfoUpdate 只改 TAB 列表的显示名（原版 getTabListDisplayName 恒为 null）。 */
+    private static void sendTabDisplayName(ServerPlayer player, Component name) {
+        try {
+            var action = net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME;
+            var packet = new net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket(
+                    java.util.EnumSet.of(action), java.util.List.of(player));
+            var entry = new net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.Entry(
+                    player.getUUID(), player.getGameProfile(), true, 0,
+                    player.gameMode.getGameModeForPlayer(), name, true, player.getTabListOrder(), null);
+            var field = net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.class
+                    .getDeclaredField("entries");
+            field.setAccessible(true);
+            field.set(packet, java.util.List.of(entry));
+            player.level().getServer().getPlayerList().broadcastAll(packet);
+        } catch (Throwable t) {
+            LOGGER.warn("TAB 名称更新失败: {}", t.toString());
         }
     }
 }

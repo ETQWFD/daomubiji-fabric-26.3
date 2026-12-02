@@ -257,9 +257,9 @@ public final class EspFlyClient implements ClientModInitializer {
                     } catch (Throwable ignored) {
                     }
                 }
-                // 每 100 tick 补写一次单机属性（重生/换维度后属性会回到默认）
+                // 每 100 tick 复查一次：重生/换维度/服务端重载后属性和自定义距离都会掉，这里补回去
                 if (client.player != null && client.player.tickCount % 100 == 0) {
-                    LocalServerBridge.apply();
+                    ReachSender.push();
                 }
             } catch (Throwable t) {
                 if (!loggedTickError) {

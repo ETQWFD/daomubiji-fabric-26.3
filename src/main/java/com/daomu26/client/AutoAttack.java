@@ -45,6 +45,8 @@ public final class AutoAttack {
 
     private static int attackTick = 0;
     private static boolean reachHinted = false;
+    /** 距下一次允许出手还剩多少 tick；由「攻击间隔」直接控制，0 表示每 tick 都能打。 */
+    private static int cooldown = 0;
 
     private AutoAttack() {
     }
@@ -131,15 +133,14 @@ public final class AutoAttack {
             return; // 打开界面时暂停
         }
         int interval = Math.max(0, Math.min(20, GuiConfig.attackInterval));
-        if (interval > 0 && ++attackTick % (interval + 1) != 0) {
+        // 间隔改成真正的倒计时：interval=1 每 tick 出手一次，5 就是每 5 tick 一次。
+        // 以前用「% (interval+1)」再叠一个蓄力阈值，两个条件互相盖住，改数值几乎看不出区别。
+        if (cooldown > 0) {
+            cooldown--;
             return;
         }
-        if (interval == 0) {
-            attackTick++;
-        }
-        if (player.getAttackStrengthScale(0.0f) < MIN_STRENGTH) {
-            return; // 蓄力未到阈值，等下一 tick
-        }
+        // 不再用「蓄力 5%」当门槛：服务端的攻速已经拉到 20（每 tick 满蓄力），
+        // 客户端这个阈值反而会把间隔锁死在 0.6 秒，改 0/1/5 tick 看起来都一样。
         MultiPlayerGameMode gameMode = mc.gameMode;
         if (gameMode == null) {
             return;
@@ -152,6 +153,8 @@ public final class AutoAttack {
 
         gameMode.attack(player, nearest);
         player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+        cooldown = Math.max(0, interval - 1);
+        attackTick++;
     }
 
     /** Z 键自动瞄准：准星实时锁定范围内最近生物的头部。 */

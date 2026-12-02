@@ -9,6 +9,7 @@ import net.minecraft.nbt.TagParser;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
@@ -54,7 +55,7 @@ public final class ClickGui extends Screen {
     private static final int AWROW = 13;
     private boolean auxOpen = false;
     private int auxMode = 0; // 1=材质包 2=NBT
-    private int ax = 360;
+    private int ax = 200;
     private int ay = 8;
     private int auxScroll = 0;
     private final StringBuilder cmdInput = new StringBuilder();
@@ -177,6 +178,10 @@ public final class ClickGui extends Screen {
         py = clamp(py, 0, Math.max(0, guiH - HEAD_H - 4));
         ix = clamp(ix, 0, Math.max(0, guiW - IW));
         iy = clamp(iy, 0, Math.max(0, guiH - HEAD_H - 4));
+        // 第三窗口（材质包/NBT/命令）也必须留在屏幕内：默认 ax=360 在 427 宽的 GUI 里
+        // 会有一大半跑到屏幕外，右上角的关闭按钮根本点不到，看起来就是"关不掉"。
+        ax = clamp(ax, 0, Math.max(0, guiW - AWW));
+        ay = clamp(ay, 0, Math.max(0, guiH - 80));
 
         int contentH = HEAD_H + 2 + 20;
         for (Cat cat : cats) {
@@ -284,7 +289,7 @@ public final class ClickGui extends Screen {
             }
             case A_INTERVAL -> {
                 int iv = GuiConfig.attackInterval;
-                String val = iv == 0 ? Lang.t("state.instant") : String.format("%.1f", iv / 20.0f) + "s";
+                String val = iv == 0 ? Lang.t("state.instant") : (iv * 50) + "ms";
                 drawNumber(g, x, y, val, color, true);
                 return;
             }
@@ -427,18 +432,31 @@ public final class ClickGui extends Screen {
                 if (mc.player == null) {
                     return;
                 }
-                if (mc.player.getCustomName() != null) {
-                    mc.player.setCustomName(null);
-                    toast(mc, "已恢复原名称");
-                } else {
-                    StringBuilder sb = new StringBuilder("§k");
-                    String pool = "jcmjxjqzvbnm";
-                    java.util.Random r = new java.util.Random();
-                    for (int i = 0; i < 8; i++) {
-                        sb.append(pool.charAt(r.nextInt(pool.length())));
+                boolean on = mc.player.getCustomName() == null;
+                boolean sent = false;
+                try {
+                    if (net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
+                            .canSend(com.daomu26.ScrambleNamePayload.TYPE)) {
+                        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
+                                new com.daomu26.ScrambleNamePayload(on));
+                        sent = true;
                     }
-                    mc.player.setCustomName(Component.literal(sb.toString()));
-                    toast(mc, "名称已设置为乱码（§k 混淆）");
+                } catch (Throwable ignored) {
+                }
+                if (!sent) {
+                    // 服务端没装模组：改名只对自己客户端可见，别人看不到
+                    if (on) {
+                        StringBuilder sb = new StringBuilder("§k");
+                        String pool = "jcmjxjqzvbnm";
+                        java.util.Random r = new java.util.Random();
+                        for (int i = 0; i < 8; i++) {
+                            sb.append(pool.charAt(r.nextInt(pool.length())));
+                        }
+                        mc.player.setCustomName(Component.literal(sb.toString()));
+                        toast(mc, "服务端没装模组：乱码名只有你自己看得到");
+                    } else {
+                        mc.player.setCustomName(null);
+                    }
                 }
             }
             case A_CMD -> {
@@ -506,8 +524,16 @@ public final class ClickGui extends Screen {
         g.fill(ax, ay, ax + AWW, ay + 16, themeDark);
         g.text(this.font, Component.literal("执行命令"), ax + 6, ay + 4, COL_TEXT, false);
         g.text(this.font, Component.literal("回车执行 · 免 OP"), ax + 74, ay + 4, COL_MUTED, false);
+        // 关闭按钮：右上角 ×（点一下关掉命令窗，不影响功能菜单）
+        g.fill(ax + AWW - 15, ay + 2, ax + AWW - 2, ay + 14, 0x66FFFFFF);
+        g.text(this.font, Component.literal("×"), ax + AWW - 12, ay + 3, 0xFFFFFFFF, false);
+        hits.add(new Hit(ax + AWW - 15, ay + 2, 13, 12, () -> auxOpen = false));
         g.fill(ax + 6, ay + 22, ax + AWW - 6, ay + 38, 0xFF1A2433);
         String shown = cmdInput.length() == 0 ? "give @s diamond 64" : cmdInput.toString();
+        // 玩家习惯连 / 一起打，显示时只保留一个斜杠，避免出现 “//gamemode”
+        if (shown.startsWith("/")) {
+            shown = shown.substring(1);
+        }
         int color = cmdInput.length() == 0 ? COL_MUTED : COL_TEXT;
         g.text(this.font, Component.literal("§f/" + shown), ax + 9, ay + 26, color, false);
         g.text(this.font, Component.literal("支持 give/tp/gamemode/effect/enchant/time/weather/summon"),
@@ -664,6 +690,10 @@ public final class ClickGui extends Screen {
                 ax + 6, ay + 4, COL_TEXT, false);
         g.text(this.font, Component.literal(auxMode == 1 ? "点击 启用/关闭" : "点击 发放到背包"),
                 ax + 74, ay + 4, COL_MUTED, false);
+        // 关闭按钮：右上角 ×
+        g.fill(ax + AWW - 15, ay + 2, ax + AWW - 2, ay + 14, 0x66FFFFFF);
+        g.text(this.font, Component.literal("×"), ax + AWW - 12, ay + 3, 0xFFFFFFFF, false);
+        hits.add(new Hit(ax + AWW - 15, ay + 2, 13, 12, () -> auxOpen = false));
         int y = ay + 18;
         for (int i = auxScroll; i < auxRows.size() && i < auxScroll + 12; i++) {
             String[] e = auxRows.get(i);
@@ -742,6 +772,12 @@ public final class ClickGui extends Screen {
         lastMods = event.modifiers();
         if (btn != 0 && btn != 1) {
             return super.mouseClicked(event, doubleClick);
+        }
+        // 0) 第三窗口右上角 ×：先于标题拖动判定，否则点 × 会被当成拖动标题
+        if (auxOpen && mx >= ax + AWW - 16 && mx < ax + AWW && my >= ay + 1 && my < ay + 15) {
+            auxOpen = false;
+            dragAux = false;
+            return true;
         }
         // 1) 先判标题条拖动（两个窗口都可拖）
         if (mx >= px && mx < px + W && my >= py && my < py + HEAD_H) {
@@ -835,61 +871,44 @@ public final class ClickGui extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int k = event.key();
+        // Esc：先只关掉第三窗口（材质包/NBT/命令），再按一次才关整个菜单
+        if (auxOpen && (k == 41 || event.keycode() == 27)) {
+            auxOpen = false;
+            return true;
+        }
         if (auxOpen && auxMode == 3) {
-            int mods = event.modifiers();
-            if (k == 257 || k == 335) { // Enter / 小键盘 Enter
+            int code = event.keycode();
+            boolean enter = k == 40 || code == 13 || code == 10;
+            boolean back = k == 42 || code == 8;
+            boolean esc = k == 41 || code == 27;
+            if (enter) {
                 String cmd = cmdInput.toString().trim();
-                if (!cmd.isEmpty() && CommandRunner.run(cmd)) {
-                    toast(Minecraft.getInstance(), "已执行：/" + cmd);
+                if (!cmd.isEmpty()) {
+                    // 结果由服务端回报（成功/白名单拦截），这里不再抢着说"已执行"
+                    CommandRunner.run(cmd);
                 }
                 cmdInput.setLength(0);
                 return true;
             }
-            if (k == 259) { // Backspace
+            if (back) {
                 if (cmdInput.length() > 0) {
                     cmdInput.deleteCharAt(cmdInput.length() - 1);
                 }
                 return true;
             }
-            if (k == 256) { // Esc 关掉命令窗
+            if (esc) {
                 auxOpen = false;
                 return true;
             }
-            if (k == 32) {
-                cmdInput.append(' ');
-                return true;
-            }
-            boolean shift = (mods & 0x1) != 0;
-            if (k >= 65 && k <= 90) {
-                char c = (char) ('a' + (k - 65));
-                if (shift) {
-                    c = Character.toUpperCase(c);
+            // 26.3 的 KeyEvent.key() 是扫描码（a=4），keycode() 才是字符码（a=97）。
+            // 之前按 65~90 判断字母，结果一个字符都打不进去。
+            if (code >= 32 && code < 127) {
+                char ch = (char) code;
+                // keycode() 给的是「物理键位」的字符，Shift 组合要自己还原（@ = Shift+2）
+                if ((event.modifiers() & 0x1) != 0) {
+                    ch = shiftChar(ch);
                 }
-                if (k == 50 && shift) {
-                    c = '@';
-                }
-                cmdInput.append(c);
-                return true;
-            }
-            if (k >= 48 && k <= 57) {
-                char c = (char) ('0' + (k - 48));
-                cmdInput.append(shift && k == 50 ? '@' : c);
-                return true;
-            }
-            if (k == 47) { // /
-                cmdInput.append('/');
-                return true;
-            }
-            if (k == 45) {
-                cmdInput.append('_');
-                return true;
-            }
-            if (k == 46) {
-                cmdInput.append('.');
-                return true;
-            }
-            if (k == 39) {
-                cmdInput.append(':');
+                cmdInput.append(ch);
                 return true;
             }
             return true;
@@ -899,6 +918,46 @@ public final class ClickGui extends Screen {
             return true;
         }
         return super.keyPressed(event);
+    }
+
+    /** Shift 组合键映射：keycode() 只给基础键位，@ # $ 这些要按 Shift 还原。 */
+    private static char shiftChar(char c) {
+        return switch (c) {
+            case '1' -> '!';
+            case '2' -> '@';
+            case '3' -> '#';
+            case '4' -> '$';
+            case '5' -> '%';
+            case '6' -> '^';
+            case '7' -> '&';
+            case '8' -> '*';
+            case '9' -> '(';
+            case '0' -> ')';
+            case '-' -> '_';
+            case '=' -> '+';
+            case '[' -> '{';
+            case ']' -> '}';
+            case '\\' -> '|';
+            case ';' -> ':';
+            case '\'' -> '"';
+            case ',' -> '<';
+            case '.' -> '>';
+            case '/' -> '?';
+            case '`' -> '~';
+            default -> Character.toUpperCase(c);
+        };
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        if (auxOpen && auxMode == 3) {
+            com.daomu26.Daomu26Mod.LOGGER.info("DBG char={}", event.codepoint());
+            if (event.isAllowedChatCharacter()) {
+                cmdInput.append(event.codepointAsString());
+            }
+            return true;
+        }
+        return super.charTyped(event);
     }
 
     @Override
