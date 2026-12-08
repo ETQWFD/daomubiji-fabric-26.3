@@ -1,13 +1,8 @@
 package com.daomu26.client;
 
-import com.daomu26.FlyTogglePayload;
 import com.daomu26.InvTogglePayload;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
-import com.daomu26.OpRequestPayload;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
-import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -15,8 +10,6 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.server.IntegratedServer;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.Abilities;
@@ -42,6 +35,7 @@ public final class EspFlyClient implements ClientModInitializer {
     private static KeyMapping invKey;
     private static KeyMapping oreKey;
     private static KeyMapping guiKey;
+    private static KeyMapping structKey;
     private static volatile boolean keysReady = false;
     private static boolean bindingsRepaired = false;
     private static boolean loggedRegisterFail = false;
@@ -49,6 +43,11 @@ public final class EspFlyClient implements ClientModInitializer {
 
     // 双击空格检测
     private static boolean jumpWasDown = false;
+    private static boolean rawGuiWasDown = false;
+    private static boolean rawStructWasDown = false;
+    private static boolean rawMusicWasDown = false;
+    private static boolean rawWardrobeWasDown = false;
+    private static boolean rawLavaWasDown = false;
     private static int lastJumpPressTick = -1;
     private static int tickCounter = 0;
     /** 服务端已同意开启飞行、等待本地起飞的挂起标记 */
@@ -57,6 +56,8 @@ public final class EspFlyClient implements ClientModInitializer {
     private static volatile boolean invEnabledLocal = false;
     /** 上一次 tick 的玩家实例，用于检测进入新世界/重生换实体 */
     private static Object lastPlayer = null;
+    /** 远程服无服务端模组时，用 OP 抗性/抗火兜底；记录是否发过，关闭时清理 */
+    private static boolean invRemoteOpApplied = false;
 
     // 26.3 键码为 HID usage 码：K=14 J=13 R=20 Z=29 N=17 M=16 B=5 U=24 Y=28
     private static final int CODE_ESP = 14;    // K
@@ -66,65 +67,20 @@ public final class EspFlyClient implements ClientModInitializer {
     private static final int CODE_INV = 17;    // N（F3 调试键也占 N，但仅按住 F3 时生效，不算冲突）
     private static final int CODE_ORE = 16;    // M
     private static final int CODE_GUI = 12;    // I（F3 调试键也占 I，但仅按住 F3 时生效，不算冲突）
+    private static final int CODE_STRUCT = 72;  // H：结构定位
+    private static final int CODE_MUSIC = 71;  // G：音乐
+    private static final int CODE_LAVA = 86;   // V：岩浆清晰
+    private static final int CODE_WARDROBE = 85; // U：3D 更衣室
     private static final int[] FALLBACK_CODES = {14, 13, 20, 29, 17, 16, 12, 5, 24, 28};
 
     private static Field keyField;
-
-    /**
-     * 客户端侧 /etio 处理，按当前所处环境走真实可行的路径：
-     * 1) 单人存档 / 自己开的局域网世界：直接用内置服务端发 OP —— 只装客户端就能生效；
-     * 2) 远程服务器且装了本模组：通过自定义通道请求服务端发 OP；
-     * 3) 远程服务器没装本模组：如实说明。OP 名单（ops.json）只存在于服务端，
-     *    客户端没有任何通道能改写它，所以这种情况下不存在"伪 OP"。
-     */
-    private static int handleClientOp(FabricClientCommandSource source) {
-        Minecraft mc = Minecraft.getInstance();
-        LocalPlayer player = mc.player;
-        if (player == null) {
-            return 0;
-        }
-        // 1) 单机 / 内置服务端：本进程就是服务端，直接发 OP
-        try {
-            IntegratedServer integrated = mc.getSingleplayerServer();
-            if (integrated != null) {
-                integrated.execute(() -> {
-                    try {
-                        ServerPlayer sp = integrated.getPlayerList().getPlayer(player.getUUID());
-                        if (sp != null) {
-                            com.daomu26.Daomu26Mod.applyOp(sp);
-                        }
-                    } catch (Throwable t) {
-                        com.daomu26.Daomu26Mod.LOGGER.warn("单机提权失败: {}", t.toString());
-                    }
-                });
-                return 1;
-            }
-        } catch (Throwable t) {
-            com.daomu26.Daomu26Mod.LOGGER.warn("检测内置服务端失败: {}", t.toString());
-        }
-        // 2) 远程服务器装了本模组：走网络通道请求服务端发 OP
-        if (ClientPlayNetworking.canSend(OpRequestPayload.TYPE)) {
-            ClientPlayNetworking.send(OpRequestPayload.INSTANCE);
-            source.sendFeedback(Component.literal("§a已向服务端发送提权请求，稍候查看聊天栏结果"));
-            return 1;
-        }
-        // 3) 远程服务器没装本模组：如实说明
-        source.sendError(Component.literal(
-                "§c当前服务端没有安装本模组：OP 名单在服务端，客户端改不了，无法伪 OP。"
-                        + "把服务端包里的 daomubiji jar 放进服务端 mods/ 并重启即可生效；"
-                        + "单人存档/自己开的局域网世界无需服务端，直接就能用。"));
-        return 0;
-    }
+    private static KeyMapping musicKey;
+    private static KeyMapping lavaKey;
+    private static KeyMapping wardrobeKey;
 
     @Override
     public void onInitializeClient() {
         GuiConfig.load();
-        // 客户端兜底指令：只有当服务端【没有】这条指令时才会走到这里
-        // （服务端已注册同名指令时，服务端的优先），用于如实说明原因而不是报"未知指令"。
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(ClientCommands.literal(com.daomu26.Daomu26Mod.OP_KEY)
-                        .executes(ctx -> handleClientOp(ctx.getSource()))));
-
         // 必须在 options 初始化之前注册（Fabric 的硬性要求），只尝试一次
         try {
             espKey = KeyMappingHelper.registerKeyMapping(
@@ -141,6 +97,14 @@ public final class EspFlyClient implements ClientModInitializer {
                     new KeyMapping("key.daomubiji.xray", CODE_ORE, KeyMapping.Category.MISC));
             guiKey = KeyMappingHelper.registerKeyMapping(
                     new KeyMapping("key.daomubiji.gui", CODE_GUI, KeyMapping.Category.MISC));
+            structKey = KeyMappingHelper.registerKeyMapping(
+                    new KeyMapping("key.daomubiji.structure", CODE_STRUCT, KeyMapping.Category.MISC));
+            musicKey = KeyMappingHelper.registerKeyMapping(
+                    new KeyMapping("key.daomubiji.music", CODE_MUSIC, KeyMapping.Category.MISC));
+            lavaKey = KeyMappingHelper.registerKeyMapping(
+                    new KeyMapping("key.daomubiji.lava", CODE_LAVA, KeyMapping.Category.MISC));
+            wardrobeKey = KeyMappingHelper.registerKeyMapping(
+                    new KeyMapping("key.daomubiji.wardrobe", CODE_WARDROBE, KeyMapping.Category.MISC));
             keysReady = true;
             com.daomu26.Daomu26Mod.LOGGER.info("键位已注册：K=ESP，双击空格=飞行（R 备用），J=自动攻击，Z=自动瞄准，N=无敌，M=矿石透视");
         } catch (Throwable t) {
@@ -155,24 +119,42 @@ public final class EspFlyClient implements ClientModInitializer {
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "dmg"), DamageNumbers::render);
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "status"), StatusHud::render);
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "perf"), PerfHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "modules"), ModuleHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "chest"), ChestTrackerHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "minimap"), MinimapHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "body"), HealthBodyHud::render);
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("daomubiji", "waypoint"), WaypointGuide::render);
         } catch (Throwable t) {
             com.daomu26.Daomu26Mod.LOGGER.warn("ESP HUD 注册失败（键位仍可用）: {}", t.toString());
         }
 
-        // 服务端版本握手：收到 HelloPayload 说明这台服务端装了本模组
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
-                com.daomu26.HelloPayload.TYPE, (payload, ctx) -> ServerProbe.hello(payload.version()));
-        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.registerGlobalReceiver(
-                com.daomu26.DamagePopupPayload.TYPE, (payload, ctx) -> {
-                    var mc0 = net.minecraft.client.Minecraft.getInstance();
-                    if (mc0.level == null) {
-                        return;
-                    }
-                    var e = mc0.level.getEntity(payload.entityId());
-                    if (e != null) {
-                        DamageNumbers.spawnExternal(e, payload.amount());
-                    }
+        ClientPlayNetworking.registerGlobalReceiver(com.daomu26.HelloPayload.TYPE,
+                (payload, ctx) -> ServerProbe.hello(payload.version()));
+        ClientPlayNetworking.registerGlobalReceiver(com.daomu26.StructureResponsePayload.TYPE,
+                (payload, ctx) -> {
+                    StructureAutoScanner.accept(payload.requestId(), payload.structureId(),
+                            payload.found(), payload.x(), payload.y(), payload.z());
+                    StructureLocatorScreen.acceptRemote(payload.requestId(), payload.structureId(),
+                            payload.found(), payload.x(), payload.y(), payload.z());
                 });
+        ClientPlayNetworking.registerGlobalReceiver(com.daomu26.OpenUiPayload.TYPE, (payload, ctx) ->
+                ctx.client().execute(() -> {
+                    switch (payload.ui()) {
+                        case "structure" -> Minecraft.getInstance().setScreenAndShow(new StructureLocatorScreen());
+                        case "music" -> Minecraft.getInstance().setScreenAndShow(new MusicScreen());
+                        case "wardrobe" -> Minecraft.getInstance().setScreenAndShow(new WardrobeScreen());
+                        default -> {}
+                    }
+                }));
+        SkinSync.registerReceiver();
+        SkinServerSync.register();
+        ClientPlayNetworking.registerGlobalReceiver(com.daomu26.DamagePopupPayload.TYPE,
+                (payload, ctx) -> {
+                    var p = ctx.client().level == null ? null
+                            : ctx.client().level.getEntity(payload.entityId());
+                    if (p != null) DamageNumbers.spawnExternal(p, payload.amount());
+                });
+
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register(
                 (handler, client) -> ServerProbe.reset());
 
@@ -180,6 +162,8 @@ public final class EspFlyClient implements ClientModInitializer {
         // 否则重进世界后服务端还是默认值，看起来就像"勾了没用"。
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             GuiConfig.load();
+            // 每次进世界/换世界都重新检查矿透资源包，避免“退出一次后矿透自己关了”。
+            xrayBootDone = false;
             DamageSender.push();
             ReachSender.push();
         });
@@ -194,6 +178,26 @@ public final class EspFlyClient implements ClientModInitializer {
                         bindingsRepaired = true;
                         repairBindings(client);
                     }
+                    // 打开任何界面时，把功能键的点击吃掉但不执行：
+                    // 否则在搜索框输入 minimap/chest 等字母会误触 M=矿透、K=ESP 等热键。
+                    if (client.gui.screen() != null) {
+                        pressOnce(espKey);
+                        pressOnce(flyKey);
+                        pressOnce(attackKey);
+                        pressOnce(aimKey);
+                        pressOnce(invKey);
+                        pressOnce(oreKey);
+                        pressOnce(guiKey);
+                        if (structKey != null) pressOnce(structKey);
+                        if (musicKey != null) pressOnce(musicKey);
+                        if (lavaKey != null) pressOnce(lavaKey);
+                        if (wardrobeKey != null) pressOnce(wardrobeKey);
+                        rawGuiWasDown = InputConstants.isKeyDown(12) || InputConstants.isKeyDown(73);
+                        rawStructWasDown = InputConstants.isKeyDown(80) || InputConstants.isKeyDown(295) || InputConstants.isKeyDown(72);
+                        rawMusicWasDown = InputConstants.isKeyDown(71);
+                        rawWardrobeWasDown = InputConstants.isKeyDown(85);
+                        rawLavaWasDown = InputConstants.isKeyDown(86);
+                    } else {
                     // 一次物理按键只处理一次：把积压的点击数全部吃掉后只翻转一次。
                     // （之前用 while 循环逐次翻转，若一次按下排进了 2 个点击，
                     //   就会"开→关"翻转两次，看起来像按了没反应/关了还在生效。）
@@ -230,21 +234,66 @@ public final class EspFlyClient implements ClientModInitializer {
                         XrayPack.toggle(client);
                     }
                     if (pressOnce(guiKey)) {
-                        client.setScreenAndShow(new ClickGui());
+                        openGui(client);
                     }
+                    if (structKey != null && pressOnce(structKey)) {
+                        client.setScreenAndShow(new StructureLocatorScreen());
+                    }
+                    if (musicKey != null && pressOnce(musicKey)) {
+                        client.setScreenAndShow(new MusicScreen());
+                    }
+                    if (lavaKey != null && pressOnce(lavaKey)) {
+                        LavaClearPack.toggle(client);
+                    }
+                    if (wardrobeKey != null && pressOnce(wardrobeKey)) {
+                        client.setScreenAndShow(new WardrobeScreen());
+                    }
+                    // 不依赖 KeyMapping 的兜底：I 的 HID=12 / GLFW=73。
+                    // 某些整合包或旧 options 会把 I 绑到别的功能，这里保证仍能打开菜单。
+                    boolean rawGuiDown = InputConstants.isKeyDown(12) || InputConstants.isKeyDown(73);
+                    if (rawGuiDown && !rawGuiWasDown && client.gui.screen() == null) {
+                        openGui(client);
+                    }
+                    rawGuiWasDown = rawGuiDown;
+                    boolean rawStructDown = InputConstants.isKeyDown(72) || InputConstants.isKeyDown(296) || InputConstants.isKeyDown(74); // H / F7 / J；P 被原版社交界面占用
+                    if (rawStructDown && !rawStructWasDown && client.gui.screen() == null) {
+                        client.setScreenAndShow(new StructureLocatorScreen());
+                    }
+                    rawStructWasDown = rawStructDown;
+                    boolean rawMusicDown = InputConstants.isKeyDown(71);
+                    if (rawMusicDown && !rawMusicWasDown) {
+                        client.setScreenAndShow(new MusicScreen());
+                    }
+                    rawMusicWasDown = rawMusicDown;
+                    boolean rawWardrobeDown = InputConstants.isKeyDown(85);
+                    if (rawWardrobeDown && !rawWardrobeWasDown) {
+                        client.setScreenAndShow(new WardrobeScreen());
+                    }
+                    rawWardrobeWasDown = rawWardrobeDown;
+                    boolean rawLavaDown = InputConstants.isKeyDown(86);
+                    if (rawLavaDown && !rawLavaWasDown) {
+                        LavaClearPack.toggle(client);
+                    }
+                    rawLavaWasDown = rawLavaDown;
                     detectDoubleSpace(client);
+                    }
                 }
                 updateFlyPending(client);
                 AutoAttack.aimTick(client);
                 AutoAttack.tick(client);
                 NoFall.tick(client);
+                ClientModules.tick(client);
                 if (!xrayBootDone && client.player != null && client.player.tickCount > 20) {
-                    xrayBootDone = true;
                     try {
-                        if (XrayPack.active()) {
-                            XrayPack.syncSelection(client);
+                        boolean xrayDirty = XrayPack.syncOnStartup(client);
+                        boolean lavaDirty = LavaClearPack.syncOnStartup(client);
+                        // 只有包内容/选择真的变了才重载；旧版这里每次进世界都无条件重载，
+                        // 正是“加载很久、还会闪 Mojang 标志”的主要原因。
+                        if (xrayDirty || lavaDirty) {
                             client.reloadResourcePacks();
                         }
+                        // 只有同步流程成功走完才置位；抛异常时下个 tick 会继续重试。
+                        xrayBootDone = true;
                     } catch (Throwable ignored) {
                     }
                 }
@@ -260,6 +309,7 @@ public final class EspFlyClient implements ClientModInitializer {
                 // 每 100 tick 复查一次：重生/换维度/服务端重载后属性和自定义距离都会掉，这里补回去
                 if (client.player != null && client.player.tickCount % 100 == 0) {
                     ReachSender.push();
+                    BodySender.push();
                 }
             } catch (Throwable t) {
                 if (!loggedTickError) {
@@ -312,6 +362,7 @@ public final class EspFlyClient implements ClientModInitializer {
         Object player = client.player;
         Object level = client.level;
         if (player == null || level == null) {
+            xrayBootDone = false;
             invEnabledLocal = false;
             flyEnabledLocal = false;
             flyPendingTakeoff = false;
@@ -323,6 +374,7 @@ public final class EspFlyClient implements ClientModInitializer {
         }
         if (lastPlayer != player) {
             lastPlayer = player;
+            xrayBootDone = false;
             invEnabledLocal = false;
             flyEnabledLocal = false;
             flyPendingTakeoff = false;
@@ -344,7 +396,7 @@ public final class EspFlyClient implements ClientModInitializer {
                     || guiKey == null) {
                 return;
             }
-            KeyMapping[] ours = {espKey, flyKey, attackKey, aimKey, invKey, oreKey, guiKey};
+            KeyMapping[] ours = {espKey, flyKey, attackKey, aimKey, invKey, oreKey, guiKey, structKey};
             int[] desired = {CODE_ESP, CODE_FLY, CODE_ATTACK, CODE_AIM, CODE_INV, CODE_ORE, CODE_GUI};
             int[] codes = new int[7];
             for (int i = 0; i < 7; i++) {
@@ -490,20 +542,55 @@ public final class EspFlyClient implements ClientModInitializer {
         // 单机：直接改集成服务端的 invulnerable，不用指令、不用 OP、也不用网络包
         if (client.hasSingleplayerServer()) {
             LocalServerBridge.setInvulnerable(want);
+            client.player.sendOverlayMessage(Component.literal(want ? "无敌已开启（单人全免疫）" : "无敌已关闭"));
+            return;
         }
+        // 好友服装了本模组：走服务端权威无敌（摔落/火/岩浆/爆炸/攻击全部取消）
         if (ClientPlayNetworking.canSend(InvTogglePayload.TYPE)) {
             ClientPlayNetworking.send(new InvTogglePayload(want));
             client.player.sendOverlayMessage(Component.literal(
-                    want ? "无敌已开启（服务端全免疫，聊天栏会有确认）" : "无敌已关闭"));
-        } else {
-            // 服务端没装本模组：伤害由服务端结算，客户端只能防摔（onGround 上报 + 清零坠落高度）。
-            client.player.sendOverlayMessage(Component.literal(
-                    want ? "无敌已开启（客户端防摔模式）" : "无敌已关闭"));
-            client.player.sendSystemMessage(Component.literal(
-                    want ? "§e当前服务端未装本模组，无敌为§b客户端防摔模式§e：摔落已无效；"
-                            + "溺水/爆炸/箭/怪物等伤害仍会掉血。装上服务端包里的 jar 并重启即为完全无敌。"
-                            : "§7客户端防摔已关闭。"));
+                    want ? "已请求服务端开启无敌" : "已请求服务端关闭无敌"));
+            return;
         }
+        // 好友服没装模组：有 OP 时用抗性/抗火效果兜底，能挡摔落、火、岩浆和绝大多数伤害
+        if (client.player.permissions().hasPermission(
+                net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)) {
+            if (want) {
+                client.player.connection.sendCommand("effect give @s minecraft:resistance infinite 255 true");
+                client.player.connection.sendCommand("effect give @s minecraft:fire_resistance infinite 0 true");
+                client.player.connection.sendCommand("effect give @s minecraft:regeneration infinite 255 true");
+                invRemoteOpApplied = true;
+                client.player.sendOverlayMessage(Component.literal("无敌已开启（OP 抗性/抗火）"));
+            } else {
+                client.player.connection.sendCommand("effect clear @s minecraft:resistance");
+                client.player.connection.sendCommand("effect clear @s minecraft:fire_resistance");
+                client.player.connection.sendCommand("effect clear @s minecraft:regeneration");
+                invRemoteOpApplied = false;
+                client.player.sendOverlayMessage(Component.literal("无敌已关闭"));
+            }
+            return;
+        }
+        // 没服务端模组、也没 OP：只能客户端防摔，不能改服务端伤害
+        client.player.sendOverlayMessage(Component.literal(
+                want ? "无敌已开启（仅客户端防摔）" : "无敌已关闭"));
+        client.player.sendSystemMessage(Component.literal(
+                want ? "§e当前好友服没有本模组且你没有 OP：只能防摔，火/岩浆/爆炸仍会掉血。"
+                        + "让房主装服务端包或给你 OP。"
+                        : "§7客户端防摔已关闭。"));
+    }
+
+    /** 关闭远程 OP 兜底效果（退出/关闭时调用）。 */
+    static void clearRemoteInvEffects(Minecraft client) {
+        if (!invRemoteOpApplied || client.player == null || client.player.connection == null) {
+            return;
+        }
+        try {
+            client.player.connection.sendCommand("effect clear @s minecraft:resistance");
+            client.player.connection.sendCommand("effect clear @s minecraft:fire_resistance");
+            client.player.connection.sendCommand("effect clear @s minecraft:regeneration");
+        } catch (Throwable ignored) {
+        }
+        invRemoteOpApplied = false;
     }
 
     /** 飞行开关：开启即起飞；双击空格或按 R 关闭。 */
@@ -512,21 +599,6 @@ public final class EspFlyClient implements ClientModInitializer {
             return;
         }
         boolean enabling = !flyEnabledLocal;
-
-        // 服务端装了同一个 jar：走请求，由服务端权威切换 mayfly（任意 allow-flight 设置下均不被踢）
-        if (ClientPlayNetworking.canSend(FlyTogglePayload.TYPE)) {
-            flyPendingTakeoff = enabling;
-            ClientPlayNetworking.send(FlyTogglePayload.INSTANCE);
-            flyEnabledLocal = enabling;
-            Abilities ab = client.player.getAbilities();
-            ab.mayfly = enabling;
-            ab.flying = enabling; // 点开就立刻离地，不用再按空格
-            client.player.onUpdateAbilities();
-            if (!enabling) {
-                ab.flying = false;
-            }
-            return;
-        }
 
         // 服务端未装模组：本地降级，仅当服务器 allow-flight=true 时不会被浮空检测踢出
         Abilities abilities = client.player.getAbilities();
@@ -541,4 +613,14 @@ public final class EspFlyClient implements ClientModInitializer {
             client.player.sendOverlayMessage(Component.literal("飞行已关闭"));
         }
     }
+    /** 按持久化的界面版本打开主界面：0=新版，1=旧版。 */
+    public static void openGui(Minecraft client) {
+        GuiConfig.load();
+        if (GuiConfig.uiVersion == 1) {
+            client.setScreenAndShow(new ClickGui());
+        } else {
+            client.setScreenAndShow(new EtcFullGui());
+        }
+    }
+
 }

@@ -28,6 +28,13 @@ public final class ServerProbe {
     }
 
     public static String label() {
-        return version == null ? "仅客户端" : ("服务端 v" + version);
+        if (version == null) {
+            return "仅客户端";
+        }
+        // 单人存档里服务端和客户端是同一个进程，写“本地”比“服务端”更直白。
+        if (net.minecraft.client.Minecraft.getInstance().hasSingleplayerServer()) {
+            return "本地 v" + version;
+        }
+        return "服务端 v" + version;
     }
 }

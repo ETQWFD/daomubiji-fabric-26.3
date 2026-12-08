@@ -5,6 +5,17 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderSet;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.structure.Structure;
+
+import java.util.function.Consumer;
 
 /**
  * 单机直连通道：不依赖服务端安装本模组。
@@ -41,6 +52,10 @@ public final class LocalServerBridge {
             if (cs != null) {
                 cs.setBaseValue(20.0);
             }
+            AttributeInstance scale = mc.player.getAttribute(Attributes.SCALE);
+            if (scale != null) {
+                scale.setBaseValue(clampScale(GuiConfig.playerScale));
+            }
         } catch (Throwable ignored) {
             // 客户端属性只是辅助，失败不影响服务端生效
         }
@@ -75,10 +90,22 @@ public final class LocalServerBridge {
                 if (speed != null) {
                     speed.setBaseValue(20.0);
                 }
+                AttributeInstance scale = sp.getAttribute(Attributes.SCALE);
+                if (scale != null) {
+                    scale.setBaseValue(clampScale(GuiConfig.playerScale));
+                }
+                AttributeInstance move = sp.getAttribute(Attributes.MOVEMENT_SPEED);
+                if (move != null) {
+                    move.setBaseValue(0.1 * Math.max(0.5f, Math.min(50.0f, GuiConfig.speedMultiplier)));
+                }
             } catch (Throwable ignored) {
                 // 集成服务端未就绪时静默跳过，下一 tick 还会再来
             }
         });
+    }
+
+    private static float clampScale(float value) {
+        return Math.max(0.5f, Math.min(3.0f, value));
     }
 
     /** 单机免命令发物品：在集成服务端线程直接塞背包，满了就掉在脚下。 */
@@ -138,6 +165,146 @@ public final class LocalServerBridge {
                 if (sp != null) {
                     com.daomu26.Daomu26Mod.runSafeCommand(sp, command);
                 }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+
+    /**
+     * 单机/局域网房主：查询最近的结构。纯远程服没有世界种子，客户端无法真实定位，
+     * 调用方需要显示“需服务端/单人”的提示。
+     */
+    public static void findNearestStructure(String structureId, Consumer<BlockPos> callback) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.hasSingleplayerServer()) {
+            mc.execute(() -> callback.accept(null));
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            mc.execute(() -> callback.accept(null));
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            BlockPos found = null;
+            try {
+                var lookup = server.registryAccess().lookupOrThrow(Registries.STRUCTURE);
+                Identifier id = Identifier.tryParse(structureId);
+                if (id != null) {
+                    var key = ResourceKey.create(Registries.STRUCTURE, id);
+                    var holder = lookup.get(key).orElse(null);
+                    var sp = server.getPlayerList().getPlayer(uuid);
+                    if (holder != null && sp != null) {
+                        ServerLevel level = (ServerLevel) sp.level();
+                        found = level.findNearestMapStructure(
+                                HolderSet.direct(holder), sp.blockPosition(), 512, false);
+                    }
+                }
+            } catch (Throwable t) {
+                com.daomu26.Daomu26Mod.LOGGER.debug("结构定位失败: {}", t.toString());
+            }
+            final BlockPos result = found;
+            mc.execute(() -> callback.accept(result));
+        });
+    }
+
+    /** 单机/局域网房主：传送到结构，或从地表搭一座玻璃塔再站到塔顶。 */
+    public static void applyStructureAction(BlockPos pos, boolean glassTower) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || pos == null || !mc.hasSingleplayerServer()) {
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            try {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp == null) {
+                    return;
+                }
+                ServerLevel level = (ServerLevel) sp.level();
+                if (glassTower) {
+                    int surface = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
+                    int top = Math.min(level.getMaxY() - 2, Math.max(surface + 32, pos.getY() + 32));
+                    for (int y = surface; y <= top; y++) {
+                        level.setBlock(new BlockPos(pos.getX(), y, pos.getZ()),
+                                Blocks.GLASS.defaultBlockState(), 3);
+                    }
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            level.setBlock(new BlockPos(pos.getX() + dx, top, pos.getZ() + dz),
+                                    Blocks.GLASS.defaultBlockState(), 3);
+                        }
+                    }
+                    sp.teleportTo(pos.getX() + 0.5, top + 1.0, pos.getZ() + 0.5);
+                    sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                            "§a已用玻璃搭塔：塔顶 Y=" + (top + 1)));
+                } else {
+                    // 找到结构的真实包围盒，传送到“正上方”而不是结构内部/地下。
+                    int centerX = pos.getX();
+                    int centerZ = pos.getZ();
+                    int targetY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                            centerX, centerZ) + 2;
+                    try {
+                        var starts = level.structureManager().getAllStructuresAt(pos);
+                        for (var entry : starts.entrySet()) {
+                            var start = level.structureManager().getStructureAt(pos, entry.getKey());
+                            if (start != null && start.isValid()) {
+                                var box = start.getBoundingBox();
+                                centerX = (box.minX() + box.maxX()) / 2;
+                                centerZ = (box.minZ() + box.maxZ()) / 2;
+                                targetY = Math.max(targetY, box.maxY() + 3);
+                                break;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    // 3x3 玻璃落脚台，避免“正上方”变成空中坠落；只在单人/房主本地执行。
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            level.setBlock(new BlockPos(centerX + dx, targetY - 1, centerZ + dz),
+                                    Blocks.GLASS.defaultBlockState(), 3);
+                        }
+                    }
+                    sp.teleportTo(centerX + 0.5, targetY + 0.2, centerZ + 0.5);
+                    sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                            "§a已传送到结构正上方：" + centerX + " " + targetY + " " + centerZ));
+                }
+            } catch (Throwable t) {
+                com.daomu26.Daomu26Mod.LOGGER.warn("结构操作失败: {}", t.toString());
+            }
+        });
+    }
+
+    /** 单机直接回满血、灭火并补满饱食度（不依赖指令/权限）。 */
+    public static void heal() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !mc.hasSingleplayerServer()) {
+            return;
+        }
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null) {
+            return;
+        }
+        final java.util.UUID uuid = mc.player.getUUID();
+        server.execute(() -> {
+            try {
+                ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
+                if (sp == null) {
+                    return;
+                }
+                sp.setHealth(sp.getMaxHealth());
+                sp.clearFire();
+                sp.setRemainingFireTicks(0);
+                sp.getFoodData().setFoodLevel(20);
+                sp.getFoodData().setSaturation(20.0f);
+                sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                        "§a[本机服务端] 已回满血并灭火"));
             } catch (Throwable ignored) {
             }
         });

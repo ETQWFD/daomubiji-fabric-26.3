@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.daomu26.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "client.NetworkResilienceMixin",
+    "client.PacketLoggerMixin",
+    "client.CommandDebugMixin",
+    "client.ScreenshotMixin",
+    "client.LocalSkinMixin",
+    "client.XrayRenderMixin",
+    "client.XrayLightmapMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

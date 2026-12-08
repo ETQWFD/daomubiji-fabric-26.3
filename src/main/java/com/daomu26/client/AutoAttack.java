@@ -153,6 +153,7 @@ public final class AutoAttack {
 
         gameMode.attack(player, nearest);
         player.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, true);
+        ClientModules.onAttack(nearest);
         cooldown = Math.max(0, interval - 1);
         attackTick++;
     }

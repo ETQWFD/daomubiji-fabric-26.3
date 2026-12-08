@@ -52,12 +52,15 @@ public final class StatusHud {
             sb.append("矿透  ");
             any = true;
         }
-        // 即使一个功能都没开，也要能一眼看到服务端有没有装本模组
-        if (!any && "仅客户端".equals(ServerProbe.label())) {
-            String only = "盗墓之笔记 · " + ServerProbe.label();
-            int w0 = mc.font.width(only) + 8;
-            g.fill(4, 4, 4 + w0, 18, COL_BG);
-            g.text(mc.font, Component.literal(only), 8, 7, COL_OFF, false);
+        if (ClientModules.latencyHud && mc.getConnection() != null && mc.player != null) {
+            var info = mc.getConnection().getPlayerInfo(mc.player.getUUID());
+            if (info != null) {
+                sb.append("延迟 ").append(info.getLatency()).append("ms  ");
+                any = true;
+            }
+        }
+        // 默认不占屏幕；只有真的开了功能，或者检测到服务端模组时才显示。
+        if (!any && !ServerProbe.modded()) {
             return;
         }
         String text = "盗墓之笔记 · " + sb.toString().trim() + " · " + ServerProbe.label();

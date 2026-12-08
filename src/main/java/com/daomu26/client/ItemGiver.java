@@ -1,7 +1,5 @@
 package com.daomu26.client;
 
-import com.daomu26.GiveItemPayload;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
@@ -25,15 +23,24 @@ public final class ItemGiver {
             LocalServerBridge.giveStack(tag);
             return true;
         }
-        try {
-            if (ServerProbe.modded() && ClientPlayNetworking.canSend(com.daomu26.GiveStackPayload.TYPE)) {
-                ClientPlayNetworking.send(new com.daomu26.GiveStackPayload(tag));
+        // 好友服/远程服：有 OP 时用原版 summon 把物品掉在脚下，服务端生成、可正常拾取
+        if (mc.player.permissions().hasPermission(
+                net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)) {
+            try {
+                String snbt = tag.toString();
+                mc.player.connection.sendCommand("summon minecraft:item ~ ~1 ~ {Item:" + snbt
+                        + ",PickupDelay:0s}");
+                mc.player.sendSystemMessage(Component.literal(
+                        "§bETC §7已通过 OP 命令把 NBT 物品掉在脚下，走过去拾取。"));
                 return true;
+            } catch (Throwable t) {
+                mc.player.sendSystemMessage(Component.literal(
+                        "§cNBT 物品命令发送失败：" + t.getClass().getSimpleName()));
+                return false;
             }
-        } catch (Throwable ignored) {
         }
         mc.player.sendSystemMessage(Component.literal(
-                "§e这台服务端没装本模组，NBT 物品无法被服务端认可；单人/自建服可直接导入。"));
+                "§e好友服需要房主给你 OP 才能生成 NBT 物品；单人/自建服可直接导入。"));
         return false;
     }
 
@@ -47,17 +54,15 @@ public final class ItemGiver {
             LocalServerBridge.give(itemId, count);
             return true;
         }
-        try {
-            if (ServerProbe.modded() && ClientPlayNetworking.canSend(GiveItemPayload.TYPE)) {
-                ClientPlayNetworking.send(new GiveItemPayload(itemId, count));
-                return true;
-            }
-        } catch (Throwable ignored) {
-            // 落到下面的提示
+        if (mc.player.permissions().hasPermission(
+                net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)) {
+            mc.player.connection.sendCommand("give @s " + itemId + " " + Math.max(1, count));
+            mc.player.sendSystemMessage(Component.literal(
+                    "§bETC §7已通过 OP 命令发放：" + itemId + " ×" + Math.max(1, count)));
+            return true;
         }
         mc.player.sendSystemMessage(Component.literal(
-                "§e这台服务端没有装本模组，客户端没法凭空造出服务器认可的物品；"
-                        + "单人/自己开服（把服务端包 jar 放进服务端 mods）即可免指令发放。"));
+                "§e好友服需要房主给你 OP 才能发放物品；单人/自建服可直接导入。"));
         return false;
     }
 }

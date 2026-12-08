@@ -1,6 +1,7 @@
 package com.daomu26;
 
 import com.mojang.brigadier.context.CommandContext;
+import com.daomu26.HealPayload;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -19,6 +20,8 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
@@ -53,6 +56,8 @@ public final class Daomu26Mod implements ModInitializer {
     /** 乱码名玩家的聊天前缀（UUID -> §k 名字）；有值就代表该玩家正在乱码状态。 */
     private static final java.util.Map<UUID, String> SCRAMBLE_LABEL = new ConcurrentHashMap<>();
     private static int tickCounter = 0;
+    /** 玩家上传的自定义皮肤（UUID -> PNG），只存在内存；仅广播给同模组客户端。 */
+    private static final java.util.Map<UUID, byte[]> SKINS = new ConcurrentHashMap<>();
 
     /** 游戏内提升 OP 的管理指令（不带 / 输入）。 */
     public static final String OP_KEY = "etio";
@@ -278,18 +283,168 @@ public final class Daomu26Mod implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        StructureBlueprint.register();
         PayloadTypeRegistry.serverboundPlay().register(FlyTogglePayload.TYPE, FlyTogglePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(InvTogglePayload.TYPE, InvTogglePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HealPayload.TYPE, HealPayload.CODEC);
 
         PayloadTypeRegistry.serverboundPlay().register(OpRequestPayload.TYPE, OpRequestPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(DamagePayload.TYPE, DamagePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ReachPayload.TYPE, ReachPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(BodyPayload.TYPE, BodyPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(AutoMinePayload.TYPE, AutoMinePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GiveItemPayload.TYPE, GiveItemPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(GiveStackPayload.TYPE, GiveStackPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(RunCommandPayload.TYPE, RunCommandPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ScrambleNamePayload.TYPE, ScrambleNamePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(HelloPayload.TYPE, HelloPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(DamagePopupPayload.TYPE, DamagePopupPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SkinUploadPayload.TYPE, SkinUploadPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(SkinBroadcastPayload.TYPE, SkinBroadcastPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(StructureQueryPayload.TYPE, StructureQueryPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(StructureResponsePayload.TYPE, StructureResponsePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(StructureActionPayload.TYPE, StructureActionPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(OpenUiPayload.TYPE, OpenUiPayload.CODEC);
+
+        ServerPlayNetworking.registerGlobalReceiver(SkinUploadPayload.TYPE, (payload, ctx) -> {
+            try {
+                ServerPlayer player = ctx.player();
+                byte[] png = payload.png();
+                if (png == null || png.length < 8 || png.length > 128 * 1024) return;
+                // PNG 文件头校验，避免把任意二进制广播给其他客户端。
+                if ((png[0] & 0xFF) != 0x89 || png[1] != 'P' || png[2] != 'N' || png[3] != 'G') return;
+                SKINS.put(player.getUUID(), png.clone());
+                SkinBroadcastPayload out = new SkinBroadcastPayload(player.getUUID(), png);
+                for (ServerPlayer target : player.level().getServer().getPlayerList().getPlayers()) {
+                    if (ServerPlayNetworking.canSend(target, SkinBroadcastPayload.TYPE)) {
+                        ServerPlayNetworking.send(target, out);
+                    }
+                }
+            } catch (Throwable t) {
+                LOGGER.debug("皮肤同步失败: {}", t.toString());
+            }
+        });
+
+
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
+            dispatcher.register(Commands.literal("dmauto")
+                    .then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos())
+                            .executes(ctx -> {
+                                ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                BlockPos pos = net.minecraft.commands.arguments.coordinates.BlockPosArgument
+                                        .getLoadedBlockPos(ctx, "pos");
+                                breakOreForAutoMine(p, pos);
+                                return 1;
+                            })));
+            dispatcher.register(Commands.literal("dmstructure").executes(ctx -> {
+                try {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ServerPlayNetworking.send(p, new OpenUiPayload("structure"));
+                } catch (Throwable ignored) {}
+                return 1;
+            }));
+            dispatcher.register(Commands.literal("dmmusic").executes(ctx -> {
+                try {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ServerPlayNetworking.send(p, new OpenUiPayload("music"));
+                } catch (Throwable ignored) {}
+                return 1;
+            }));
+            dispatcher.register(Commands.literal("dmwardrobe").executes(ctx -> {
+                try {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    ServerPlayNetworking.send(p, new OpenUiPayload("wardrobe"));
+                } catch (Throwable ignored) {}
+                return 1;
+            }));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(StructureQueryPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) return;
+            net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) player.level();
+            level.getServer().execute(() -> {
+                net.minecraft.core.BlockPos found = null;
+                try {
+                    var lookup = level.getServer().registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.STRUCTURE);
+                    var id = net.minecraft.resources.Identifier.tryParse(payload.structureId());
+                    if (id != null) {
+                        var key = net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.STRUCTURE, id);
+                        var holder = lookup.get(key).orElse(null);
+                        if (holder != null) {
+                            found = level.findNearestMapStructure(
+                                    net.minecraft.core.HolderSet.direct(holder), player.blockPosition(), 240, false);
+                        }
+                    }
+                } catch (Throwable t) {
+                    LOGGER.debug("远程结构查询失败: {}", t.toString());
+                }
+                var out = found == null
+                        ? new StructureResponsePayload(payload.requestId(), payload.structureId(), false, 0, 0, 0)
+                        : new StructureResponsePayload(payload.requestId(), payload.structureId(), true,
+                                found.getX(), found.getY(), found.getZ());
+                if (ServerPlayNetworking.canSend(player, StructureResponsePayload.TYPE)) {
+                    ServerPlayNetworking.send(player, out);
+                }
+            });
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(StructureActionPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null || payload.pos() == null) return;
+            if (!player.level().getServer().getPlayerList().isOp(player.nameAndId())) {
+                player.sendSystemMessage(Component.literal("§c服务器未给 OP，不能直接传送到结构；可用“定位指引”走过去。"));
+                return;
+            }
+            net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel) player.level();
+            level.getServer().execute(() -> {
+                try {
+                    net.minecraft.core.BlockPos pos = payload.pos();
+                    int cx = pos.getX();
+                    int cz = pos.getZ();
+                    int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz) + 2;
+                    try {
+                        for (var entry : level.structureManager().getAllStructuresAt(pos).entrySet()) {
+                            var start = level.structureManager().getStructureAt(pos, entry.getKey());
+                            if (start != null && start.isValid()) {
+                                var box = start.getBoundingBox();
+                                cx = (box.minX() + box.maxX()) / 2;
+                                cz = (box.minZ() + box.maxZ()) / 2;
+                                y = Math.max(y, box.maxY() + 3);
+                                break;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    if (payload.glassTower()) {
+                        int surface = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+                        int top = Math.max(y, surface + 32);
+                        for (int yy = surface; yy <= top; yy++) {
+                            level.setBlock(new net.minecraft.core.BlockPos(cx, yy, cz), net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState(), 3);
+                        }
+                        y = top + 2;
+                    } else {
+                        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                            level.setBlock(new net.minecraft.core.BlockPos(cx + dx, y - 1, cz + dz), net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState(), 3);
+                        }
+                    }
+                    player.teleportTo(cx + 0.5, y + 0.2, cz + 0.5);
+                    player.sendSystemMessage(Component.literal("§a已传送到结构正上方：" + cx + " " + y + " " + cz));
+                } catch (Throwable t) {
+                    player.sendSystemMessage(Component.literal("§c传送失败：" + t.getClass().getSimpleName()));
+                }
+            });
+        });
+
+        // 已上传皮肤的玩家进服/换维度后，把现有皮肤表补发给他。
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayer player = handler.getPlayer();
+            if (player == null) return;
+            for (var entry : SKINS.entrySet()) {
+                if (ServerPlayNetworking.canSend(player, SkinBroadcastPayload.TYPE)) {
+                    ServerPlayNetworking.send(player, new SkinBroadcastPayload(entry.getKey(), entry.getValue()));
+                }
+            }
+        });
 
         // 注册管理指令 /etio：requires 前置拦截，非管理员看不到也执行不了（报未知指令）
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
@@ -364,6 +519,41 @@ public final class Daomu26Mod implements ModInitializer {
             float reach = payload.reach();
             ctx.server().execute(() -> applyReachValue(player, reach));
         });
+        ServerPlayNetworking.registerGlobalReceiver(AutoMinePayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            ctx.server().execute(() -> breakOreForAutoMine(player, payload.pos()));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(BodyPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            float speed = payload.speed();
+            float jump = payload.jump();
+            float scale = payload.scale();
+            ctx.server().execute(() -> {
+                try {
+                    LOGGER.info("身体参数同步 speed={} jump={} scale={}", speed, jump, scale);
+                    AttributeInstance move = player.getAttribute(Attributes.MOVEMENT_SPEED);
+                    if (move != null) {
+                        move.setBaseValue(0.1 * Math.max(0.5f, Math.min(50.0f, speed)));
+                    }
+                    AttributeInstance jumpAttr = player.getAttribute(Attributes.JUMP_STRENGTH);
+                    if (jumpAttr != null) {
+                        jumpAttr.setBaseValue(0.42 * Math.sqrt(Math.max(1.0f, Math.min(50.0f, jump))));
+                    }
+                    AttributeInstance sc = player.getAttribute(Attributes.SCALE);
+                    if (sc != null) {
+                        sc.setBaseValue(Math.max(0.5f, Math.min(3.0f, scale)));
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+        });
 
         ServerPlayNetworking.registerGlobalReceiver(OpRequestPayload.TYPE, (payload, ctx) -> {
             ServerPlayer player = ctx.player();
@@ -424,6 +614,14 @@ public final class Daomu26Mod implements ModInitializer {
             // 载荷携带"想要的状态"，服务端只做赋值，不再自行 toggle，杜绝状态错位
             boolean want = payload.enable();
             ctx.server().execute(() -> applyInv(player, want));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(HealPayload.TYPE, (payload, ctx) -> {
+            ServerPlayer player = ctx.player();
+            if (player == null) {
+                return;
+            }
+            ctx.server().execute(() -> applyHeal(player));
         });
 
         // 无敌兜底（双保险）：无论伤害来源是什么（摔落/溺水/爆炸/虚空/箭……），
@@ -527,6 +725,21 @@ public final class Daomu26Mod implements ModInitializer {
         });
 
         LOGGER.info("盗墓笔记 26.3（ESP + 飞行）已加载");
+    }
+
+    /** 服务端权威快速回血：回满血、灭火、补饱食度。 */
+    private static void applyHeal(ServerPlayer player) {
+        try {
+            player.setHealth(player.getMaxHealth());
+            player.clearFire();
+            player.setRemainingFireTicks(0);
+            player.getFoodData().setFoodLevel(20);
+            player.getFoodData().setSaturation(20.0f);
+            player.sendSystemMessage(Component.literal(
+                    "§a[服务端] 已回满血并灭火（快速回血）"));
+        } catch (Throwable t) {
+            LOGGER.warn("服务端回血失败: {}", t.toString());
+        }
     }
 
     /**
@@ -726,4 +939,36 @@ public final class Daomu26Mod implements ModInitializer {
             LOGGER.warn("TAB 名称更新失败: {}", t.toString());
         }
     }
+    /** 自动挖矿服务端结算：校验距离与矿物后按掉落表生成掉落物，创造/空手也保证有掉落。 */
+    private static void breakOreForAutoMine(ServerPlayer player, BlockPos pos) {
+        try {
+            if (player == null || player.isSpectator()) {
+                return;
+            }
+            ServerLevel level = player.level();
+            if (!level.isLoaded(pos) || player.blockPosition().distSqr(pos) > 64.0) {
+                return;
+            }
+            var state = level.getBlockState(pos);
+            if (state.isAir()) {
+                return;
+            }
+            String id = net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                    .getKey(state.getBlock()).getPath().toLowerCase(java.util.Locale.ROOT);
+            if (!(id.contains("ore") || id.contains("debris") || id.contains("ancient"))) {
+                return;
+            }
+            var be = level.getBlockEntity(pos);
+            LOGGER.info("自动挖矿服务端结算 {} {}", pos, id);
+            net.minecraft.world.item.ItemStack tool = player.getMainHandItem().copy();
+            if (!tool.isCorrectToolForDrops(state)) {
+                tool = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.NETHERITE_PICKAXE);
+            }
+            level.removeBlock(pos, false);
+            state.getBlock().playerDestroy(level, player, pos, state, be, tool);
+        } catch (Throwable t) {
+            LOGGER.debug("自动挖矿结算失败: {}", t.toString());
+        }
+    }
+
 }

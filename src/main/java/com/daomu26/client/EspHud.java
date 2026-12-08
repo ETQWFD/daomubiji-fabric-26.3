@@ -26,19 +26,20 @@ import java.util.List;
  */
 public final class EspHud {
     public static volatile boolean enabled = false;
+    public static volatile boolean lines = false;
     /** 这一帧实际框到的目标数（HUD 状态条用来显示“开了但视野内 0 个”）。 */
     public static volatile int lastCount = 0;
 
     private static final double MAX_DISTANCE = 64.0;
-    private static final int MAX_OBJECTS = 48;
-    private static final int MAX_BOX_PX = 360;
+    private static final double MAX_LARGE_DISTANCE = 128.0;
+    private static final int MAX_OBJECTS = 64;
     private static boolean loggedError;
 
     private EspHud() {
     }
 
     public static void render(GuiGraphicsExtractor g, DeltaTracker deltaTracker) {
-        if (!enabled) {
+        if (!enabled && !lines && !ClientModules.hitbox) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -75,7 +76,24 @@ public final class EspHud {
             if (e == mc.player) {
                 continue;
             }
-            if (e.distanceTo(mc.player) > MAX_DISTANCE) {
+            // 默认只画敌对、玩家、大型生物；村民/动物交给小地图点，避免村庄里 50+ 个框糊满屏幕。
+            // 但外部模组的自定义生物不能按原版类别误过滤：只要类不在 net.minecraft 包下，就强制画。
+            boolean modded = !e.getClass().getName().startsWith("net.minecraft.");
+            if (!ClientModules.espPassive && !modded && !(e instanceof Enemy) && !(e instanceof Player)
+                    && e.getBbWidth() < 4.0f && e.getBbHeight() < 4.0f) {
+                continue;
+            }
+            // 反假人：不在玩家列表里的 Player 实体（NPC/假人）不绘制、不进入目标列表
+            if (ClientModules.antiFake && e instanceof Player pl) {
+                var connection = mc.getConnection();
+                if (connection == null || connection.getPlayerInfo(pl.getUUID()) == null) {
+                    continue;
+                }
+            }
+            // 末影龙/凋灵/巨人等大模型在 64 格外仍然看得见，单独放宽到 128 格。
+            double maxDistance = e.getBbWidth() >= 4.0f || e.getBbHeight() >= 4.0f
+                    ? MAX_LARGE_DISTANCE : MAX_DISTANCE;
+            if (e.distanceTo(mc.player) > maxDistance) {
                 continue;
             }
             targets.add(e);
@@ -94,13 +112,15 @@ public final class EspHud {
                 }
             }
         }
-        drawWatermark(g, mc);
     }
 
     private static void drawEntityBox(GuiGraphicsExtractor g, Minecraft mc, Matrix4f mvp, Vec3 camPos,
                                       float partialTick, int guiW, int guiH, Entity e) {
         Vec3 lerped = e.getPosition(partialTick);
         AABB bb = e.getBoundingBox();
+        if (ClientModules.hitbox) {
+            bb = bb.inflate(0.25);
+        }
         double ox = lerped.x - e.getX();
         double oy = lerped.y - e.getY();
         double oz = lerped.z - e.getZ();
@@ -116,8 +136,10 @@ public final class EspHud {
         float syMin = Float.MAX_VALUE;
         float sxMax = -Float.MAX_VALUE;
         float syMax = -Float.MAX_VALUE;
-        boolean anyBehind = false;
+        boolean anyFront = false;
 
+        // 只投影相机前方的角点。大型生物包围相机时总有角点在近平面后，
+        // 旧逻辑直接 return，导致末影龙永远不画；现在用前方角点+屏幕裁剪。
         for (int i = 0; i < 8; i++) {
             double wx = (i & 1) == 0 ? minX : maxX;
             double wy = (i & 2) == 0 ? minY : maxY;
@@ -128,10 +150,10 @@ public final class EspHud {
                     (float) (wz - camPos.z),
                     1f);
             mvp.transform(clip);
-            if (clip.w <= 0.001f) {
-                anyBehind = true;
-                break;
+            if (clip.w <= 0.05f) {
+                continue;
             }
+            anyFront = true;
             float ndcX = clip.x / clip.w;
             float ndcY = clip.y / clip.w;
             float sx = (ndcX * 0.5f + 0.5f) * guiW;
@@ -141,27 +163,61 @@ public final class EspHud {
             sxMax = Math.max(sxMax, sx);
             syMax = Math.max(syMax, sy);
         }
-        if (anyBehind) {
+        if (!anyFront) {
+            // 实体把相机整个包住（末影龙贴脸）时所有角点都在近平面后，
+            // 仍给一个屏幕中心提示，避免“完全看不见”。
+            if (e.distanceToSqr(mc.player) < 12.0 * 12.0) {
+                int cx = guiW / 2;
+                int cy = guiH / 2;
+                g.fill(cx - 3, cy - 3, cx + 4, cy + 4, 0xCC071018);
+                g.fill(cx - 2, cy - 2, cx + 3, cy + 3, entityColor(e));
+                g.text(mc.font, e.getName().getString() + " " + Math.round(Math.sqrt(e.distanceToSqr(mc.player))) + "m",
+                        cx + 6, cy - 4, entityColor(e), true);
+            }
             return;
         }
-
-        int x1 = Math.round(sxMin);
-        int y1 = Math.round(syMin);
-        int x2 = Math.round(sxMax);
-        int y2 = Math.round(syMax);
-        if (x2 - x1 > MAX_BOX_PX || y2 - y1 > MAX_BOX_PX) {
-            return; // 距离过近产生的超大框，跳过防遮屏
-        }
-        if (x2 < 0 || y2 < 0 || x1 > guiW || y1 > guiH) {
+        if (sxMax < -8 || syMax < -8 || sxMin > guiW + 8 || syMin > guiH + 8) {
             return; // 完全在屏幕外
         }
 
+        int x1 = Math.max(0, Math.min(guiW - 1, Math.round(sxMin)));
+        int y1 = Math.max(0, Math.min(guiH - 1, Math.round(syMin)));
+        int x2 = Math.max(x1 + 1, Math.min(guiW, Math.round(sxMax)));
+        int y2 = Math.max(y1 + 1, Math.min(guiH, Math.round(syMax)));
+
         int color = entityColor(e);
-        // 经典 1px 单框：4 条 fill，无血条/牵引线
-        g.fill(x1, y1, x2, y1 + 1, color);
-        g.fill(x1, y2 - 1, x2, y2, color);
-        g.fill(x1, y1, x1 + 1, y2, color);
-        g.fill(x2 - 1, y1, x2, y2, color);
+        boolean huge = (x2 - x1) >= guiW - 8 || (y2 - y1) >= guiH - 8;
+        if (huge) {
+            // 近身超大模型不画满屏边框（会挡视线），只画四角括号 + 中间小标记。
+            drawCornerBrackets(g, x1, y1, x2, y2, color);
+            g.fill((x1 + x2) / 2 - 2, (y1 + y2) / 2 - 2, (x1 + x2) / 2 + 3, (y1 + y2) / 2 + 3, color);
+            String hugeLabel = e.getName().getString() + " "
+                    + Math.round(Math.sqrt(e.distanceToSqr(mc.player))) + "m";
+            g.text(mc.font, hugeLabel, x1 + 8, y1 + 8, color, true);
+        } else {
+            // 经典 1px 单框：4 条 fill，无血条/牵引线
+            g.fill(x1, y1, x2, y1 + 1, color);
+            g.fill(x1, y2 - 1, x2, y2, color);
+            g.fill(x1, y1, x1 + 1, y2, color);
+            g.fill(x2 - 1, y1, x2, y2, color);
+        }
+
+        if (lines) {
+            int cx = (x1 + x2) / 2;
+            int cy = (y1 + y2) / 2;
+            int px = guiW / 2;
+            int py = guiH - 2;
+            int dx = Math.abs(cx - px), sx = px < cx ? 1 : -1;
+            int dy = -Math.abs(cy - py), sy = py < cy ? 1 : -1;
+            int err = dx + dy;
+            while (true) {
+                g.fill(px, py, px + 1, py + 1, 0xAA60FF60);
+                if (px == cx && py == cy) break;
+                int e2 = 2 * err;
+                if (e2 >= dy) { err += dy; px += sx; }
+                if (e2 <= dx) { err += dx; py += sy; }
+            }
+        }
 
         // 生物血条（头顶）：从上到下 = 名称 → 血条 → 头顶；
         // 3px 血条 + 右侧百分比，绿(>60%)/黄(>30%)/红 三段配色，黑底半透明衬底。
@@ -210,6 +266,22 @@ public final class EspHud {
         }
     }
 
+    private static void drawCornerBrackets(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int color) {
+        int len = Math.min(18, Math.max(6, Math.min(x2 - x1, y2 - y1) / 5));
+        // 左上
+        g.fill(x1, y1, x1 + len, y1 + 1, color);
+        g.fill(x1, y1, x1 + 1, y1 + len, color);
+        // 右上
+        g.fill(x2 - len, y1, x2, y1 + 1, color);
+        g.fill(x2 - 1, y1, x2, y1 + len, color);
+        // 左下
+        g.fill(x1, y2 - 1, x1 + len, y2, color);
+        g.fill(x1, y2 - len, x1 + 1, y2, color);
+        // 右下
+        g.fill(x2 - len, y2 - 1, x2, y2, color);
+        g.fill(x2 - 1, y2 - len, x2, y2, color);
+    }
+
     private static int entityColor(Entity e) {
         if (e instanceof Player) {
             return 0xFF3BFF6B; // 玩家：绿
@@ -217,10 +289,10 @@ public final class EspHud {
         if (e instanceof Enemy) {
             return 0xFFFF4D4D; // 敌对生物：红
         }
+        if (!e.getClass().getName().startsWith("net.minecraft.")) {
+            return 0xFFB388FF; // 外部模组生物：紫
+        }
         return 0xFFFFD84D; // 其他生物：黄
     }
 
-    private static void drawWatermark(GuiGraphicsExtractor g, Minecraft mc) {
-        g.text(mc.font, "ESP", 6, 6, 0xFF60FF60, true);
-    }
 }

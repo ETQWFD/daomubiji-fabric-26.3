@@ -1,14 +1,18 @@
 {
   "schemaVersion": 1,
   "id": "daomubiji",
-  "version": "1.72.0-26.3",
-  "name": "盗墓笔记 ESP飞行 26.3",
-  "description": "盗墓笔记 26.3 模组：I 键可视化菜单（分类列表可滚动、条目直接开关、9 种主题色、中英双语、攻击伤害/间隔/距离可调）；攻击命中时目标头顶掉落红色伤害数字；K=实体ESP、M=矿透、双击空格=飞行、J=自动攻击、Z=自动瞄准、N=无敌。服务端装了本模组时，进服自动静默给管理员（单机/局域网/独立服通用），聊天栏可直接用原版指令；「乱码名称」把头顶名、TAB 列表、聊天说话人同步改成 §k 乱码，别人也看得到；命令窗在玩家没有 OP 时也能执行原版指令（仅 op/deop 被拦）。",
+  "version": "1.83.7-26.3",
+  "name": "盗墓笔记 · 客户端 1.83.7（结构生成器 + 结构方块修复 + 外部模组生物绘制）",
+  "description": "Minecraft 26.3 Fabric 客户端：修复矿透乌黑、移速/跳跃最高 50x、自动挖矿正常掉落，保留 1.83 主界面、结构定位、小地图、ESP、飞行等功能。仅用于单人存档或自己的本地测试服。",
   "authors": [
     "Daomu Biji Mod"
   ],
   "license": "LicenseRef-ETC-NonCommercial",
-  "environment": "*",
+  "icon": "icon.png",
+  "environment": "client",
+  "mixins": [
+    "yourmod.mixins.json"
+  ],
   "entrypoints": {
     "main": [
       "com.daomu26.Daomu26Mod"

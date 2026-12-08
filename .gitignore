@@ -1,6 +1,9 @@
 build/
 run/
 .gradle/
+net/
+logs/
+*.log
 *.class
 *.jar
 !gradle/wrapper/gradle-wrapper.jar

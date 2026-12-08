@@ -85,6 +85,7 @@ public final class ClickGui extends Screen {
     private static final int A_PERF = 14;
     private static final int A_CMD = 15;
     private static final int A_NAME = 16;
+    private static final int A_NEWUI = 17;
 
     /** 物品库里可一键发放的物品：id + 中文名。 */
     private static final String[][] ITEMS = {
@@ -150,6 +151,7 @@ public final class ClickGui extends Screen {
                 new Row("row.cmd", A_CMD),
                 new Row("row.name", A_NAME)));
         cats.add(new Cat("cat.settings",
+                new Row("row.newui", A_NEWUI),
                 new Row("row.perf", A_PERF),
                 new Row("row.theme", A_SETTINGS),
                 new Row("row.language", A_SETTINGS)));
@@ -196,8 +198,14 @@ public final class ClickGui extends Screen {
         g.fill(px, y, px + W, y + HEAD_H, theme);
         g.fill(px, y + HEAD_H - 1, px + W, y + HEAD_H, themeDark);
         g.text(this.font, Lang.t("gui.title"), px + 6, y + 3, 0xFF08101A, false);
-        String ver = "by ETC";
-        g.text(this.font, ver, px + W - 6 - this.font.width(ver), y + 3, 0xFF08101A, false);
+        String ver = GuiConfig.language == 0 ? "新版界面" : "NEW UI";
+        int verW = this.font.width(ver);
+        g.text(this.font, ver, px + W - 6 - verW, y + 3, 0xFF08101A, false);
+        hits.add(new Hit(px + W - 8 - verW, y + 1, verW + 4, HEAD_H - 2, () -> {
+            GuiConfig.uiVersion = 0;
+            GuiConfig.save();
+            Minecraft.getInstance().setScreenAndShow(new EtcFullGui());
+        }));
         // 标题条：拖动热区（放在最后注册也无效，反向遍历要先命中，所以单独判断）
         final int titleY = y;
         y = contentTop - scroll;
@@ -434,15 +442,6 @@ public final class ClickGui extends Screen {
                 }
                 boolean on = mc.player.getCustomName() == null;
                 boolean sent = false;
-                try {
-                    if (net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
-                            .canSend(com.daomu26.ScrambleNamePayload.TYPE)) {
-                        net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(
-                                new com.daomu26.ScrambleNamePayload(on));
-                        sent = true;
-                    }
-                } catch (Throwable ignored) {
-                }
                 if (!sent) {
                     // 服务端没装模组：改名只对自己客户端可见，别人看不到
                     if (on) {
@@ -491,6 +490,11 @@ public final class ClickGui extends Screen {
             case A_NOFALL -> {
                 NoFall.enabled = !NoFall.enabled;
                 toast(mc, NoFall.enabled ? "防摔：开" : "防摔：关");
+            }
+            case A_NEWUI -> {
+                GuiConfig.uiVersion = 0;
+                GuiConfig.save();
+                mc.setScreenAndShow(new EtcFullGui());
             }
             case A_SETTINGS -> settingsOpen = !settingsOpen;
             case A_INTERVAL -> {
@@ -598,41 +602,34 @@ public final class ClickGui extends Screen {
         String[] entry = auxRows.get(index);
         if ("__import".equals(entry[0])) {
             if (auxMode == 1) {
-                Path picked = FilePicker.pickZip();
-                if (picked != null) {
-                    try {
-                        Path dir = mc.getResourcePackDirectory();
-                        Files.createDirectories(dir);
-                        Path target = dir.resolve(picked.getFileName().toString());
-                        Files.copy(picked, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        String id = "file/" + target.getFileName().toString().replaceAll("(?i)\\.zip$", "");
-                        var list = new java.util.ArrayList<>(mc.options.resourcePacks);
-                        if (!list.contains(id)) {
-                            list.add(id);
-                        }
-                        mc.options.resourcePacks = list;
-                        mc.options.save();
-                        mc.reloadResourcePacks();
-                        toast(mc, "已导入并启用：" + target.getFileName());
-                        refreshAux();
-                    } catch (Throwable t) {
-                        toast(mc, "导入失败：" + t.getClass().getSimpleName());
-                    }
-                }
+                mc.setScreenAndShow(new FileBrowserScreen("选择材质包 zip", mc.gameDirectory.toPath(),
+                        java.util.Set.of(".zip"), picked -> {
+                            try {
+                                Path dir = mc.getResourcePackDirectory();
+                                Files.createDirectories(dir);
+                                Path target = dir.resolve(picked.getFileName().toString());
+                                Files.copy(picked, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                                String id = "file/" + target.getFileName().toString().replaceAll("(?i)\\.zip$", "");
+                                var list = new java.util.ArrayList<>(mc.options.resourcePacks);
+                                if (!list.contains(id)) {
+                                    list.add(id);
+                                }
+                                mc.options.resourcePacks = list;
+                                mc.options.save();
+                                mc.reloadResourcePacks();
+                                toast(mc, "已导入并启用：" + target.getFileName());
+                            } catch (Throwable t) {
+                                toast(mc, "导入失败：" + t.getClass().getSimpleName());
+                            }
+                            mc.setScreenAndShow(new ClickGui());
+                        }));
             } else {
-                Path picked = FilePicker.pickNbt();
-                if (picked != null) {
-                    try {
-                        Path dir = FabricLoader.getInstance().getConfigDir().resolve("daomubiji-nbt");
-                        Files.createDirectories(dir);
-                        Files.copy(picked, dir.resolve(picked.getFileName().toString()),
-                                java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                        toast(mc, "已导入：" + picked.getFileName());
-                        refreshAux();
-                    } catch (Throwable t) {
-                        toast(mc, "导入失败：" + t.getClass().getSimpleName());
-                    }
-                }
+                mc.setScreenAndShow(new FileBrowserScreen("选择 NBT / SNBT 物品",
+                        FabricLoader.getInstance().getConfigDir().resolve("daomubiji-nbt"),
+                        java.util.Set.of(".snbt", ".txt", ".nbt", ".dat", ".json"), picked -> {
+                            NbtImporter.importFile(picked);
+                            mc.setScreenAndShow(new ClickGui());
+                        }));
             }
             return;
         }
@@ -779,6 +776,15 @@ public final class ClickGui extends Screen {
             dragAux = false;
             return true;
         }
+        // 0.5) 标题条右侧“新版界面”：必须先于拖动判定，否则会被当成拖标题
+        String topVer = GuiConfig.language == 0 ? "新版界面" : "NEW UI";
+        int topVerW = this.font.width(topVer);
+        if (mx >= px + W - 8 - topVerW && mx < px + W - 2 && my >= py && my < py + HEAD_H) {
+            GuiConfig.uiVersion = 0;
+            GuiConfig.save();
+            Minecraft.getInstance().setScreenAndShow(new EtcFullGui());
+            return true;
+        }
         // 1) 先判标题条拖动（两个窗口都可拖）
         if (mx >= px && mx < px + W && my >= py && my < py + HEAD_H) {
             dragMain = true;
@@ -915,6 +921,12 @@ public final class ClickGui extends Screen {
         }
         if (k == 73 || k == 12) {
             this.onClose();
+            return true;
+        }
+        if (k == 79 || event.keycode() == 79) { // O：旧版直接回新版
+            GuiConfig.uiVersion = 0;
+            GuiConfig.save();
+            Minecraft.getInstance().setScreenAndShow(new EtcFullGui());
             return true;
         }
         return super.keyPressed(event);

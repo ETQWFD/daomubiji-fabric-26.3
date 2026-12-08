@@ -10,7 +10,7 @@ import net.minecraft.network.chat.Component;
  * 位置存在配置里；在菜单打开时可以直接拖动这块面板（见 ClickGui 的 perf 拖动逻辑）。
  */
 public final class PerfHud {
-    public static volatile boolean enabled = true;
+    public static volatile boolean enabled = false;
     /** gui 坐标；x < 0 表示“贴右边缘”，拖动后变成绝对坐标。 */
     public static volatile int x = -1;
     public static volatile int y = 6;

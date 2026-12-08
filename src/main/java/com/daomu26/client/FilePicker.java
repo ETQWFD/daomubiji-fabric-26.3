@@ -19,6 +19,18 @@ public final class FilePicker {
         return pick("选择 NBT / SNBT 文件", "snbt", "txt", "nbt", "dat", "json");
     }
 
+    public static Path pickAudio() {
+        return pick("选择本地音乐（WAV / AIFF / AU / OGG）", "wav", "aiff", "aif", "au", "ogg");
+    }
+
+    public static Path pickStructure() {
+        return pick("选择原版结构文件（.nbt / .snbt）", "nbt", "snbt");
+    }
+
+    public static Path pickSkin() {
+        return pick("选择本地皮肤（64x64 或 64x32 PNG）", "png");
+    }
+
     private static Path pick(String title, String... extensions) {
         try {
             FutureTask<Path> task = new FutureTask<>(() -> {
